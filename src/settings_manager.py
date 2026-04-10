@@ -1,0 +1,121 @@
+"""Persistent settings stored as JSON in the program directory."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Optional
+
+SETTINGS_PATH = Path(__file__).parent.parent / "settings.json"
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "image_root": "",
+    "last_image_path": None,
+    "categories": {
+        "R": "Rostgaardsvej",
+        "W": "Work",
+        "H": "Hobby",
+        "T": "Temporary",
+    },
+    "preload_ahead": 6,
+    "preload_behind": 2,
+    "show_overlay": True,
+    "filter_category": None,
+    "filter_pattern": None,
+}
+
+
+class SettingsManager:
+    def __init__(self) -> None:
+        self._data: dict[str, Any] = _deep_copy(DEFAULT_SETTINGS)
+        self.load()
+
+    # ── persistence ──────────────────────────────────────────────────────────
+
+    def load(self) -> None:
+        if SETTINGS_PATH.exists():
+            try:
+                with SETTINGS_PATH.open("r", encoding="utf-8") as fh:
+                    stored = json.load(fh)
+                _deep_merge(self._data, stored)
+            except (json.JSONDecodeError, OSError):
+                pass  # silently use defaults
+
+    def save(self) -> None:
+        try:
+            with SETTINGS_PATH.open("w", encoding="utf-8") as fh:
+                json.dump(self._data, fh, indent=2, ensure_ascii=False)
+        except OSError:
+            pass
+
+    # ── typed accessors ───────────────────────────────────────────────────────
+
+    @property
+    def image_root(self) -> str:
+        return self._data.get("image_root", "")
+
+    @image_root.setter
+    def image_root(self, value: str) -> None:
+        self._data["image_root"] = value
+
+    @property
+    def last_image_path(self) -> Optional[str]:
+        return self._data.get("last_image_path")
+
+    @last_image_path.setter
+    def last_image_path(self, value: Optional[str]) -> None:
+        self._data["last_image_path"] = value
+
+    @property
+    def categories(self) -> dict[str, str]:
+        return self._data.get("categories", {})
+
+    @categories.setter
+    def categories(self, value: dict[str, str]) -> None:
+        self._data["categories"] = value
+
+    @property
+    def preload_ahead(self) -> int:
+        return int(self._data.get("preload_ahead", 6))
+
+    @property
+    def preload_behind(self) -> int:
+        return int(self._data.get("preload_behind", 2))
+
+    @property
+    def show_overlay(self) -> bool:
+        return bool(self._data.get("show_overlay", True))
+
+    @show_overlay.setter
+    def show_overlay(self, value: bool) -> None:
+        self._data["show_overlay"] = value
+
+    @property
+    def filter_category(self) -> Optional[str]:
+        return self._data.get("filter_category")
+
+    @filter_category.setter
+    def filter_category(self, value: Optional[str]) -> None:
+        self._data["filter_category"] = value
+
+    @property
+    def filter_pattern(self) -> Optional[str]:
+        return self._data.get("filter_pattern")
+
+    @filter_pattern.setter
+    def filter_pattern(self, value: Optional[str]) -> None:
+        self._data["filter_pattern"] = value
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+def _deep_copy(d: dict) -> dict:
+    return json.loads(json.dumps(d))
+
+
+def _deep_merge(base: dict, override: dict) -> None:
+    for key, value in override.items():
+        if key in base and isinstance(base[key], dict) and isinstance(value, dict):
+            _deep_merge(base[key], value)
+        else:
+            base[key] = value

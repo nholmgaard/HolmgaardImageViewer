@@ -1,0 +1,291 @@
+"""Reusable dialogs: go-to-date, filter, caption editor, setup."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import QDate, Qt
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QDateEdit,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QRadioButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+_DARK = "background:#1e1e1e;color:#e0e0e0;"
+_BTN = "QPushButton{background:#333;color:#e0e0e0;border:1px solid #555;padding:4px 12px;}" \
+       "QPushButton:checked{background:#0078d4;border-color:#0078d4;}" \
+       "QPushButton:hover{background:#444;}"
+
+
+class GoToDateDialog(QDialog):
+    """Let the user pick a date and jump to the nearest image."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Go to date")
+        self.setStyleSheet(_DARK)
+        self.setMinimumWidth(280)
+
+        self._date_edit = QDateEdit(QDate.currentDate(), self)
+        self._date_edit.setCalendarPopup(True)
+        self._date_edit.setDisplayFormat("yyyy-MM-dd")
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Navigate to date:"))
+        layout.addWidget(self._date_edit)
+        layout.addWidget(buttons)
+
+    @property
+    def selected_date(self) -> tuple[int, int, int]:
+        d = self._date_edit.date()
+        return d.year(), d.month(), d.day()
+
+
+class FilterDialog(QDialog):
+    """Filter images by category and/or filename pattern."""
+
+    def __init__(
+        self,
+        categories: dict[str, str],
+        current_category: Optional[str],
+        current_pattern: Optional[str],
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Filter images")
+        self.setStyleSheet(_DARK)
+        self.setMinimumWidth(360)
+
+        # ── category section ──────────────────────────────────────────────
+        cat_label = QLabel("Category:")
+        cat_row = QHBoxLayout()
+        self._cat_group = QButtonGroup(self)
+        self._cat_group.setExclusive(False)
+
+        none_btn = QPushButton("All")
+        none_btn.setCheckable(True)
+        none_btn.setStyleSheet(_BTN)
+        none_btn.setChecked(current_category is None)
+        none_btn.setObjectName("")
+        self._cat_group.addButton(none_btn)
+        cat_row.addWidget(none_btn)
+
+        for key, name in categories.items():
+            btn = QPushButton(f"{key} – {name}")
+            btn.setCheckable(True)
+            btn.setStyleSheet(_BTN)
+            btn.setChecked(key == current_category)
+            btn.setObjectName(key)
+            self._cat_group.addButton(btn)
+            cat_row.addWidget(btn)
+
+        # mutual exclusion: clicking one deselects others
+        self._cat_group.buttonClicked.connect(self._on_cat_clicked)
+
+        # ── pattern section ───────────────────────────────────────────────
+        self._pattern_edit = QLineEdit(current_pattern or "")
+        self._pattern_edit.setPlaceholderText("Filename contains…")
+        self._pattern_edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:4px;")
+
+        clear_btn = QPushButton("Clear filter")
+        clear_btn.clicked.connect(self._clear)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(cat_label)
+        layout.addLayout(cat_row)
+        layout.addWidget(QLabel("Name pattern:"))
+        layout.addWidget(self._pattern_edit)
+        layout.addWidget(clear_btn)
+        layout.addWidget(buttons)
+
+    def _on_cat_clicked(self, clicked: QPushButton) -> None:
+        for btn in self._cat_group.buttons():
+            if btn is not clicked:
+                btn.setChecked(False)
+        clicked.setChecked(True)
+
+    def _clear(self) -> None:
+        for btn in self._cat_group.buttons():
+            btn.setChecked(btn.objectName() == "")
+        self._pattern_edit.clear()
+
+    @property
+    def selected_category(self) -> Optional[str]:
+        for btn in self._cat_group.buttons():
+            if btn.isChecked() and btn.objectName():
+                return btn.objectName()
+        return None
+
+    @property
+    def pattern(self) -> Optional[str]:
+        text = self._pattern_edit.text().strip()
+        return text or None
+
+
+class CaptionDialog(QDialog):
+    """Inline-style dialog for editing a caption."""
+
+    def __init__(
+        self,
+        current_caption: Optional[str],
+        category: str,
+        category_name: str,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Edit caption")
+        self.setStyleSheet(_DARK)
+        self.setMinimumWidth(400)
+
+        self._edit = QLineEdit(current_caption or "")
+        self._edit.setPlaceholderText("Enter caption (leave empty to remove)")
+        self._edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:6px;font-size:14px;")
+        self._edit.selectAll()
+
+        info = QLabel(f"Category: <b>{category}</b> – {category_name}")
+        info.setStyleSheet("color:#aaa;")
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(info)
+        layout.addWidget(self._edit)
+        layout.addWidget(buttons)
+
+        self._edit.returnPressed.connect(self.accept)
+
+    @property
+    def caption(self) -> Optional[str]:
+        text = self._edit.text().strip()
+        return text or None
+
+
+class SetupDialog(QDialog):
+    """First-run dialog to select the image root directory."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Select image directory")
+        self.setStyleSheet(_DARK)
+        self.setMinimumWidth(480)
+        self._path: str = ""
+
+        label = QLabel(
+            "Select the folder that contains your year directories (e.g. 2024, 2025):"
+        )
+        label.setWordWrap(True)
+
+        self._path_label = QLabel("<not selected>")
+        self._path_label.setStyleSheet("color:#aaa;font-style:italic;")
+
+        browse_btn = QPushButton("Browse…")
+        browse_btn.setStyleSheet(_BTN)
+        browse_btn.clicked.connect(self._browse)
+
+        self._ok_btn = QPushButton("OK")
+        self._ok_btn.setStyleSheet(_BTN)
+        self._ok_btn.setEnabled(False)
+        self._ok_btn.clicked.connect(self.accept)
+
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setStyleSheet(_BTN)
+        cancel_btn.clicked.connect(self.reject)
+
+        btn_row = QHBoxLayout()
+        btn_row.addWidget(self._ok_btn)
+        btn_row.addWidget(cancel_btn)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(label)
+        layout.addWidget(self._path_label)
+        layout.addWidget(browse_btn)
+        layout.addLayout(btn_row)
+
+    def _browse(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Select image root directory")
+        if chosen:
+            self._path = chosen
+            self._path_label.setText(chosen)
+            self._ok_btn.setEnabled(True)
+
+    @property
+    def selected_path(self) -> str:
+        return self._path
+
+
+class CategoriesDialog(QDialog):
+    """Edit the category definitions (key → name)."""
+
+    def __init__(
+        self,
+        categories: dict[str, str],
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Edit categories")
+        self.setStyleSheet(_DARK)
+        self.setMinimumWidth(380)
+
+        self._rows: list[tuple[QLineEdit, QLineEdit]] = []
+        form_layout = QVBoxLayout()
+
+        for key, name in categories.items():
+            row = QHBoxLayout()
+            key_edit = QLineEdit(key)
+            key_edit.setMaxLength(1)
+            key_edit.setFixedWidth(36)
+            key_edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:4px;")
+            name_edit = QLineEdit(name)
+            name_edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:4px;")
+            row.addWidget(key_edit)
+            row.addWidget(QLabel("→"))
+            row.addWidget(name_edit)
+            form_layout.addLayout(row)
+            self._rows.append((key_edit, name_edit))
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Key → Category name  (single uppercase letter):"))
+        layout.addLayout(form_layout)
+        layout.addWidget(buttons)
+
+    @property
+    def categories(self) -> dict[str, str]:
+        result: dict[str, str] = {}
+        for key_edit, name_edit in self._rows:
+            key = key_edit.text().strip().upper()
+            name = name_edit.text().strip()
+            if key and name:
+                result[key] = name
+        return result

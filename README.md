@@ -1,0 +1,91 @@
+# HolmgaardImageViewer
+
+Full-screen image viewer optimised for browsing large photo archives stored in
+year-named directories (`2024/`, `2025/`, …).
+
+## Features
+
+- **Full-screen display** with smooth EXIF-aware rendering
+- **Background preloading** — next images are always ready
+- **Category tagging** via single-key shortcuts; encoded directly in the filename
+- **2×2 grid view** for comparing and culling duplicate shots
+- **Date navigation** (`Ctrl+G`) — jump to any date instantly
+- **Filtering** by category or filename pattern (`F`)
+- **Undo** last rename (`Ctrl+Z`)
+- **Persists** position and filter across sessions
+
+## File naming convention
+
+Categories are appended to the filename stem:
+
+```
+ORIGINAL_NAME CATEGORY [caption].ext
+
+Examples:
+  DSC00123 R.jpg              ← Rostgaardsvej, no caption
+  DSC00456 W Beach sunset.jpg ← Work, with caption
+```
+
+## Keyboard shortcuts
+
+### Single-image view
+
+| Key | Action |
+|-----|--------|
+| `→` / `Space` | Next image |
+| `←` / `Backspace` | Previous image |
+| `Page Down / Up` | Jump ±10 |
+| `Home / End` | First / last image |
+| `R` `W` `H` `T` … | Assign/toggle category (defined in settings) |
+| `Shift` + cat key | Assign category and enter caption |
+| `C` | Edit caption (category must be set) |
+| `Delete` | Move current image to trash |
+| `Shift+Delete` | Permanently delete |
+| `Tab` | Enter grid view |
+| `Ctrl+Z` | Undo last rename |
+| `Ctrl+G` | Go to date… |
+| `F` | Filter dialog |
+| `I` | Toggle info overlay |
+| `Escape` | Clear active filter |
+| `Ctrl+O` | Change image root directory |
+| `Ctrl+E` | Edit category definitions |
+| `Ctrl+Q` | Quit |
+
+### Grid view (2×2)
+
+| Key | Action |
+|-----|--------|
+| Arrow keys | Move selection |
+| `Space` | Toggle mark for deletion |
+| `K` | Keep selected — mark all others |
+| `Delete` | Delete all marked (to trash) |
+| `Shift+Delete` | Delete all marked permanently |
+| `Enter` | Open selected image in single view |
+| `Page Down / Up` | Next / previous group of 4 |
+| `Tab` / `Escape` | Back to single view |
+
+## Installation
+
+```bash
+pip install -r requirements.txt
+python main.py
+```
+
+On first launch you will be prompted to select your image root directory
+(the folder that contains the year subdirectories).
+
+## Categories
+
+Default categories (editable at runtime via `Ctrl+E` or directly in `settings.json`):
+
+| Key | Name |
+|-----|------|
+| `R` | Rostgaardsvej |
+| `W` | Work |
+| `H` | Hobby |
+| `T` | Temporary |
+
+## Settings
+
+`settings.json` is stored in the program directory and is excluded from git.
+It records your last position, active filter, and category definitions.
