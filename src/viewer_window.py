@@ -160,7 +160,9 @@ class ViewerWindow(QMainWindow):
             di = self._grid_offset + slot
             if di < n:
                 path = self.index[di]
-                img = self.cache.get_or_load(path)
+                # Use pre-scaled thumbnail: QPixmap.fromImage(tiny_img) is
+                # a trivial GPU upload — no main-thread scaling needed.
+                img = self.cache.get_or_load_thumb(path)
                 self._grid.set_slot(slot, img, path)
             else:
                 self._grid.set_slot(slot, None, None)
