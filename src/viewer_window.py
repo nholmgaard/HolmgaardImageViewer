@@ -415,6 +415,53 @@ class ViewerWindow(QMainWindow):
         self._pos = 0
         self._scan_and_restore(root)
 
+    # ── grid arrow navigation ─────────────────────────────────────────────────
+
+    def _grid_arrow(self, dcol: int, drow: int) -> None:
+        """Move the grid selection, scrolling the window instead of wrapping.
+
+        When the selection is already at the corresponding edge, the grid
+        window shifts by one column or one row so new images scroll into view.
+        The selection stays at the edge position after a scroll.
+        """
+        cols = self._grid.cols
+        rows = self._grid.rows
+        sel  = self._grid.selected
+        col  = sel % cols
+        row  = sel // cols
+        n    = len(self.index.display)
+
+        if dcol == -1 and col == 0:
+            # Left edge → scroll grid window back by 1
+            if self._grid_offset > 0:
+                self._grid_offset -= 1
+                self._pos = self._grid_offset + sel   # selection keeps same slot
+                self._refresh_grid()
+        elif dcol == 1 and col == cols - 1:
+            # Right edge → scroll grid window forward by 1
+            if self._grid_offset + sel + 1 < n:
+                self._grid_offset += 1
+                self._pos = self._grid_offset + sel
+                self._refresh_grid()
+        elif drow == -1 and row == 0:
+            # Top edge → scroll grid window back by one row
+            step = cols
+            if self._grid_offset >= step:
+                self._grid_offset -= step
+                self._pos = self._grid_offset + sel
+                self._refresh_grid()
+        elif drow == 1 and row == rows - 1:
+            # Bottom edge → scroll grid window forward by one row
+            step = cols
+            if self._grid_offset + sel + 1 < n:
+                self._grid_offset += step
+                self._grid_offset = min(self._grid_offset, max(0, n - self._grid.cell_count))
+                self._pos = min(n - 1, self._grid_offset + sel)
+                self._refresh_grid()
+        else:
+            # Interior move — just shift selection
+            self._grid.move_selection(dcol, drow)
+
     # ── keyboard handling ─────────────────────────────────────────────────────
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # type: ignore[override]
@@ -426,20 +473,40 @@ class ViewerWindow(QMainWindow):
 
         in_grid = self._stack.currentIndex() == _GRID
 
+        # Strip NumPad modifier so numpad keys behave like their main-keyboard
+        # equivalents.  We keep Shift/Ctrl/Alt distinctions intact.
+        mods_no_kp = mods & ~Qt.KeyboardModifier.KeypadModifier
+        no_mod  = mods_no_kp == Qt.KeyboardModifier.NoModifier
+        shift   = mods_no_kp == Qt.KeyboardModifier.ShiftModifier
+        ctrl    = mods_no_kp == Qt.KeyboardModifier.ControlModifier
+
+        # Help — ? is Shift+/ on most keyboards; handle regardless of modifier
+        if key in (Qt.Key.Key_Question, Qt.Key.Key_Slash) and not ctrl:
+            HelpDialog(self).exec()
+            return
+
+        # Zoom — works on regular and numpad +/- (numpad adds KeypadModifier)
+        if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal) and no_mod:
+            self._zoom(-1)
+            return
+        if key == Qt.Key.Key_Minus and no_mod:
+            self._zoom(1)
+            return
+
         # ── grid-specific shortcuts ───────────────────────────────────────
         if in_grid:
             if no_mod:
                 if key == Qt.Key.Key_Left:
-                    self._grid.move_selection(-1, 0)
+                    self._grid_arrow(-1, 0)
                     return
                 if key == Qt.Key.Key_Right:
-                    self._grid.move_selection(1, 0)
+                    self._grid_arrow(1, 0)
                     return
                 if key == Qt.Key.Key_Up:
-                    self._grid.move_selection(0, -1)
+                    self._grid_arrow(0, -1)
                     return
                 if key == Qt.Key.Key_Down:
-                    self._grid.move_selection(0, 1)
+                    self._grid_arrow(0, 1)
                     return
                 if key == Qt.Key.Key_Space:
                     self._grid.toggle_mark()
@@ -471,12 +538,6 @@ class ViewerWindow(QMainWindow):
                     self._grid_offset = max(0, self._grid_offset - cc)
                     self._pos = self._grid_offset
                     self._refresh_grid()
-                    return
-                if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
-                    self._zoom(-1)
-                    return
-                if key == Qt.Key.Key_Minus:
-                    self._zoom(1)
                     return
             if shift and key == Qt.Key.Key_Delete:
                 self._delete_grid_marked(permanent=True)
@@ -528,16 +589,6 @@ class ViewerWindow(QMainWindow):
                 self.settings.show_overlay = not self.settings.show_overlay
                 self._single.set_overlay_visible(self.settings.show_overlay)
                 return
-            if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
-                self._zoom(-1)   # zoom in: fewer images (already single → no-op)
-                return
-            if key == Qt.Key.Key_Minus:
-                self._zoom(1)    # zoom out: enter grid
-                return
-            if key == Qt.Key.Key_Slash or key == Qt.Key.Key_Question:
-                HelpDialog(self).exec()
-                return
-
             # Category keys
             if Qt.Key.Key_A <= key <= Qt.Key.Key_Z:
                 char = chr(key)
@@ -554,10 +605,6 @@ class ViewerWindow(QMainWindow):
 
         if shift and key == Qt.Key.Key_Delete:
             self._delete_current(permanent=True)
-            return
-
-        if shift and key == Qt.Key.Key_Slash:   # ? on most layouts
-            HelpDialog(self).exec()
             return
 
         if ctrl:

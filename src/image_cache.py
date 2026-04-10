@@ -2,6 +2,12 @@
 
 QImage can be created safely on non-GUI threads; QPixmap conversion
 happens in the main thread at display time.
+
+Preload strategy
+────────────────
+Single-keypress navigation can jump to pos±1 (arrow) or pos±PAGE (Page keys).
+We therefore submit those four positions *first* so they are always loaded
+before the gap-fill jobs. This eliminates stutter in both directions.
 """
 
 from __future__ import annotations
@@ -14,33 +20,70 @@ from typing import Optional
 
 from PySide6.QtGui import QImage, QImageReader
 
+# How far a single Page Down / Page Up jumps (must match viewer_window).
+PAGE_STEP = 10
+
 
 class ImageCache:
-    """LRU cache with background preloading.
+    """LRU cache with priority-aware background preloading.
 
-    Keys are absolute Path objects so the cache remains valid across
-    filter changes (display indices shift, paths don't).
+    Keys are absolute Path objects so the cache survives filter changes
+    (display indices shift; paths stay stable).
     """
 
-    MAX_SIZE = 24  # images held in RAM
+    # Hold enough images for the full preload window on both sides plus slack.
+    MAX_SIZE = 36
 
-    def __init__(self, preload_ahead: int = 6, preload_behind: int = 2) -> None:
+    def __init__(self, preload_ahead: int = PAGE_STEP, preload_behind: int = PAGE_STEP) -> None:
         self.preload_ahead = preload_ahead
         self.preload_behind = preload_behind
 
         self._cache: OrderedDict[Path, QImage] = OrderedDict()
         self._pending: set[Path] = set()
         self._lock = threading.Lock()
-        self._pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="img-load")
+        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="img-load")
 
     # ── public API ────────────────────────────────────────────────────────────
 
     def preload_around(self, pos: int, image_list: list[Path]) -> None:
-        """Schedule background loading for images near *pos*."""
-        start = max(0, pos - self.preload_behind)
-        end = min(len(image_list), pos + self.preload_ahead + 1)
+        """Schedule background loading for the window around *pos*.
+
+        Submission order (= priority):
+          1. pos±1 and pos±PAGE_STEP  — all single-keypress destinations
+          2. The rest of the [pos-behind … pos+ahead] window, centre-out
+        """
+        n = len(image_list)
+        if not n:
+            return
+
+        # 1 — hot positions first
+        hot = [pos - 1, pos + 1, pos - PAGE_STEP, pos + PAGE_STEP]
+
+        # 2 — fill the full window, expanding outward from centre so that
+        #     images closest to pos finish loading first
+        lo = max(0, pos - self.preload_behind)
+        hi = min(n - 1, pos + self.preload_ahead)
+        # Interleave: pos-1, pos+1, pos-2, pos+2, …
+        window: list[int] = []
+        left, right = pos - 1, pos + 1
+        while left >= lo or right <= hi:
+            if left >= lo:
+                window.append(left)
+                left -= 1
+            if right <= hi:
+                window.append(right)
+                right += 1
+
+        # Deduplicate while preserving priority order
+        seen: set[int] = {pos}          # current image already shown — skip
+        ordered: list[int] = []
+        for i in hot + window:
+            if 0 <= i < n and i not in seen:
+                seen.add(i)
+                ordered.append(i)
+
         with self._lock:
-            for i in range(start, end):
+            for i in ordered:
                 path = image_list[i]
                 if path not in self._cache and path not in self._pending:
                     self._pending.add(path)
@@ -55,7 +98,7 @@ class ImageCache:
         return None
 
     def get_or_load(self, path: Path) -> QImage:
-        """Return image, loading synchronously on a cache miss (rare)."""
+        """Return image, loading synchronously on a cache miss (should be rare)."""
         img = self.get(path)
         if img is not None:
             return img
@@ -68,9 +111,10 @@ class ImageCache:
         """Remove *path* from cache (call after rename or delete)."""
         with self._lock:
             self._cache.pop(path, None)
+            self._pending.discard(path)
 
     def rename(self, old_path: Path, new_path: Path) -> None:
-        """Re-key a cached image after a file rename."""
+        """Re-key a cached entry after a file rename."""
         with self._lock:
             if old_path in self._cache:
                 img = self._cache.pop(old_path)
@@ -86,7 +130,6 @@ class ImageCache:
         img = _load_image(path)
         with self._lock:
             self._pending.discard(path)
-            # Only cache if still needed (hasn't been evicted from view)
             self._put(path, img)
 
     def _put(self, path: Path, img: QImage) -> None:
@@ -98,10 +141,9 @@ class ImageCache:
 
 def _load_image(path: Path) -> QImage:
     reader = QImageReader(str(path))
-    reader.setAutoTransform(True)  # honour EXIF orientation
+    reader.setAutoTransform(True)   # honour EXIF orientation
     img = reader.read()
     if img.isNull():
-        # Return a tiny placeholder so callers never have to handle None
         img = QImage(1, 1, QImage.Format.Format_RGB32)
         img.fill(0)
     return img
