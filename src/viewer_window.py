@@ -140,7 +140,7 @@ class ViewerWindow(QMainWindow):
             cat_name = self.settings.categories.get(cat, cat)
             tag = f"[{cat} – {cat_name}]"
             if caption:
-                tag += f"  "{caption}""
+                tag += f'  \u201c{caption}\u201d'
             parts.append(tag)
 
         total = len(self.index)
