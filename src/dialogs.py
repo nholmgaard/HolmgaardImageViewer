@@ -1,4 +1,4 @@
-"""Reusable dialogs: go-to-date, filter, caption editor, setup."""
+"""Reusable dialogs: go-to-date, filter, caption editor, setup, help."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -289,3 +290,86 @@ class CategoriesDialog(QDialog):
             if key and name:
                 result[key] = name
         return result
+
+
+class HelpDialog(QDialog):
+    """Full keyboard-shortcut reference, dismissed by any key or click."""
+
+    _HELP = """\
+NAVIGATION
+  →  Space          Next image
+  ←  Backspace      Previous image
+  PageDown / PageUp  Jump ±10 images
+  Home / End        First / last image
+
+ZOOM
+  -                 Zoom out  (1 → 2×2 → 3×3 grid)
+  +                 Zoom in   (3×3 → 2×2 → single)
+  Tab               Toggle 2×2 grid / single view
+
+CATEGORIES  (keys defined in settings)
+  R  W  H  T  …    Assign / toggle category
+  Shift + cat key   Assign category and edit caption
+  C                 Edit caption  (category must be set)
+
+DELETION
+  Delete            Move current image to trash
+  Shift+Delete      Permanently delete
+
+EDITING
+  Ctrl+Z            Undo last rename
+  Ctrl+G            Go to date…
+  F                 Filter by category or filename pattern
+  Escape            Clear active filter  (or quit if none)
+  I                 Toggle info overlay
+
+GRID VIEW  (2×2 or 3×3)
+  Arrow keys        Move selection
+  Space             Toggle mark for deletion
+  K                 Keep selected — mark all others for deletion
+  Delete            Delete all marked (to trash)
+  Shift+Delete      Delete all marked permanently
+  Enter             Open selected image in single view
+  PageDown / PageUp  Next / previous group
+  Tab / Escape      Return to single view
+
+SETTINGS
+  Ctrl+O            Change image root directory
+  Ctrl+E            Edit category definitions
+
+EXIT
+  Escape            Clear filter, or quit when no filter is active
+  Ctrl+Q            Quit
+  Ctrl+C            Quit
+
+  ?                 Show this help
+"""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Keyboard shortcuts  —  ?")
+        self.setStyleSheet("background:#1a1a1a;color:#e0e0e0;")
+        self.setMinimumWidth(520)
+        self.setMinimumHeight(560)
+
+        label = QLabel(self._HELP)
+        label.setFont(__import__("PySide6.QtGui", fromlist=["QFont"]).QFont("monospace", 11))
+        label.setStyleSheet("color:#e0e0e0; padding:8px;")
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+
+        scroll = QScrollArea()
+        scroll.setWidget(label)
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("border:none; background:#1a1a1a;")
+
+        close_btn = QPushButton("Close  [any key]")
+        close_btn.setStyleSheet(_BTN)
+        close_btn.clicked.connect(self.accept)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 8)
+        layout.addWidget(scroll)
+        layout.addWidget(close_btn)
+
+    def keyPressEvent(self, event) -> None:  # type: ignore[override]
+        self.accept()

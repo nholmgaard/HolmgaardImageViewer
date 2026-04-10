@@ -25,13 +25,21 @@ class ImageIndex:
     # ── building the index ────────────────────────────────────────────────────
 
     def scan(self, root: Path) -> None:
-        """Scan *root* for year-named subdirectories (e.g. 2024, 2025)."""
+        """Scan *root* for all non-hidden subdirectories, sorted by name.
+
+        Any directory structure is supported; year folders (2024, 2025 …) work
+        naturally because they sort in chronological order lexicographically.
+        """
         paths: list[Path] = []
         dates: list[tuple[int, int, int]] = []
 
+        skip = {"_deleted"}  # internal trash folder — never include
         for year_dir in sorted(
-            (d for d in root.iterdir() if d.is_dir() and d.name.isdigit() and len(d.name) == 4),
-            key=lambda d: d.name,
+            (
+                d for d in root.iterdir()
+                if d.is_dir() and not d.name.startswith(".") and d.name not in skip
+            ),
+            key=lambda d: d.name.lower(),
         ):
             for f in sorted(year_dir.iterdir(), key=lambda p: p.name.lower()):
                 if f.suffix.lower() in IMAGE_EXTENSIONS:

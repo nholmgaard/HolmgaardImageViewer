@@ -14,6 +14,7 @@ from .dialogs import (
     CategoriesDialog,
     FilterDialog,
     GoToDateDialog,
+    HelpDialog,
     SetupDialog,
 )
 from .file_manager import FileManager
@@ -27,6 +28,9 @@ from .single_view import SingleView
 _SINGLE = 0
 _GRID = 1
 
+# Zoom levels: (cols, rows). Index 0 = single view (handled separately).
+ZOOM_LEVELS: list[tuple[int, int]] = [(2, 2), (3, 3)]
+
 
 class ViewerWindow(QMainWindow):
     """Full-screen image viewer."""
@@ -38,8 +42,10 @@ class ViewerWindow(QMainWindow):
         self.cache = ImageCache(settings.preload_ahead, settings.preload_behind)
         self.file_mgr = FileManager(settings.categories)
 
-        self._pos = 0            # current index into index.display
-        self._grid_offset = 0   # which display index is in grid slot 0
+        self._pos = 0           # current index into index.display
+        self._grid_offset = 0   # display index at grid slot 0
+        # 0 = single view; 1..len(ZOOM_LEVELS) = grid at ZOOM_LEVELS[level-1]
+        self._zoom_level = 0
 
         self._setup_ui()
         self._initial_setup()
@@ -53,11 +59,11 @@ class ViewerWindow(QMainWindow):
         self._single = SingleView()
         self._single.set_overlay_visible(self.settings.show_overlay)
 
-        self._grid = GridView()
+        self._grid = GridView(cols=2, rows=2)
 
         self._stack = QStackedWidget()
-        self._stack.addWidget(self._single)   # index 0
-        self._stack.addWidget(self._grid)     # index 1
+        self._stack.addWidget(self._single)   # _SINGLE = 0
+        self._stack.addWidget(self._grid)     # _GRID   = 1
         self.setCentralWidget(self._stack)
 
         # Auto-save position every 30 s so progress survives a crash
@@ -77,22 +83,21 @@ class ViewerWindow(QMainWindow):
                 self.settings.image_root = root
                 self.settings.save()
             else:
-                self._single.set_placeholder("No image directory configured.\nPress Ctrl+O to set one.")
+                self._single.set_placeholder(
+                    "No image directory configured.\nPress Ctrl+O to set one."
+                )
                 return
 
         self._scan_and_restore(Path(root))
 
     def _scan_and_restore(self, root: Path) -> None:
         self.index.scan(root)
-
-        # Re-apply saved filter
         self._apply_saved_filter()
 
         if not self.index.display:
             self._single.set_placeholder("No images found.")
             return
 
-        # Restore last position
         last = self.settings.last_image_path
         if last and Path(last).exists():
             self._pos = self.index.find_path(Path(last))
@@ -132,26 +137,26 @@ class ViewerWindow(QMainWindow):
         if not self.index.display:
             return
         path = self.index[self._pos]
-        cats = self.file_mgr.known_categories
-        base, cat, caption = parse_filename(path.stem, cats)
+        base, cat, caption = parse_filename(path.stem, self.file_mgr.known_categories)
 
         parts: list[str] = [path.name]
         if cat:
             cat_name = self.settings.categories.get(cat, cat)
-            tag = f"[{cat} – {cat_name}]"
+            tag = f"[{cat} \u2013 {cat_name}]"
             if caption:
                 tag += f'  \u201c{caption}\u201d'
             parts.append(tag)
 
         total = len(self.index)
         filter_note = f"  (filtered: {total})" if self.index.is_filtered else ""
-        parts.append(f"  {self._pos + 1} / {total}{filter_note}")
+        parts.append(f"  {self._pos + 1}\u202f/\u202f{total}{filter_note}")
 
         self._single.set_overlay("    ".join(parts))
 
     def _refresh_grid(self) -> None:
         n = len(self.index.display)
-        for slot in range(self._grid.CELL_COUNT):
+        cc = self._grid.cell_count
+        for slot in range(cc):
             di = self._grid_offset + slot
             if di < n:
                 path = self.index[di]
@@ -159,9 +164,8 @@ class ViewerWindow(QMainWindow):
                 self._grid.set_slot(slot, img, path)
             else:
                 self._grid.set_slot(slot, None, None)
-        # Highlight the slot that corresponds to current pos
-        sel = self._pos - self._grid_offset
-        self._grid.set_selection(max(0, min(3, sel)))
+        sel = max(0, min(cc - 1, self._pos - self._grid_offset))
+        self._grid.set_selection(sel)
 
     # ── navigation ────────────────────────────────────────────────────────────
 
@@ -173,16 +177,41 @@ class ViewerWindow(QMainWindow):
         self._show_current()
         self.cache.preload_around(self._pos, self.index.display)
 
+    # ── zoom ──────────────────────────────────────────────────────────────────
+
+    def _zoom(self, direction: int) -> None:
+        """direction: +1 = zoom out (more images), -1 = zoom in (fewer)."""
+        new_level = max(0, min(len(ZOOM_LEVELS), self._zoom_level + direction))
+        if new_level == self._zoom_level:
+            return
+        self._zoom_level = new_level
+        if new_level == 0:
+            self._exit_grid()
+        else:
+            cols, rows = ZOOM_LEVELS[new_level - 1]
+            self._grid.set_grid_size(cols, rows)
+            self._enter_grid()
+
+    def _tab_toggle(self) -> None:
+        """Tab: toggle between single view and 2×2 grid."""
+        if self._stack.currentIndex() == _SINGLE:
+            self._zoom_level = 1
+            cols, rows = ZOOM_LEVELS[0]
+            self._grid.set_grid_size(cols, rows)
+            self._enter_grid()
+        else:
+            self._zoom_level = 0
+            self._exit_grid()
+
     # ── view switching ────────────────────────────────────────────────────────
 
     def _enter_grid(self) -> None:
-        # Align grid offset so current image is visible
-        self._grid_offset = (self._pos // self._grid.CELL_COUNT) * self._grid.CELL_COUNT
+        cc = self._grid.cell_count
+        self._grid_offset = (self._pos // cc) * cc
         self._grid.clear_marks()
         self._refresh_grid()
-        # Preload the 4 grid images
         n = len(self.index.display)
-        for slot in range(self._grid.CELL_COUNT):
+        for slot in range(cc):
             di = self._grid_offset + slot
             if di < n:
                 self.cache.preload_around(di, self.index.display)
@@ -228,7 +257,7 @@ class ViewerWindow(QMainWindow):
         path = self.index[self._pos]
         _, cat, caption = parse_filename(path.stem, self.file_mgr.known_categories)
         if not cat:
-            self._status_flash("Assign a category first (R/W/H/T…)")
+            self._status_flash("Assign a category first (R/W/H/T\u2026)")
             return
         cat_name = self.settings.categories.get(cat, cat)
         dlg = CaptionDialog(caption, cat, cat_name, self)
@@ -260,7 +289,6 @@ class ViewerWindow(QMainWindow):
             return
         self.cache.invalidate(path)
         self.index.delete(path)
-        # Stay at same position (now points to the next image) or step back
         self._pos = min(self._pos, max(0, len(self.index) - 1))
         self._show_current()
         self.cache.preload_around(self._pos, self.index.display)
@@ -289,8 +317,9 @@ class ViewerWindow(QMainWindow):
                 self.index.delete(p)
             except Exception:
                 pass
+        cc = self._grid.cell_count
         self._pos = min(self._pos, max(0, len(self.index) - 1))
-        self._grid_offset = (self._pos // self._grid.CELL_COUNT) * self._grid.CELL_COUNT
+        self._grid_offset = (self._pos // cc) * cc
         self._grid.clear_marks()
         self._refresh_grid()
         self.cache.preload_around(self._pos, self.index.display)
@@ -309,11 +338,9 @@ class ViewerWindow(QMainWindow):
         cat = dlg.selected_category
         pat = dlg.pattern
 
-        # Save filter state
         self.settings.filter_category = cat
         self.settings.filter_pattern = pat
 
-        # Remember current path to restore position after filter change
         current_path = self.index[self._pos] if self.index.display else None
 
         if cat:
@@ -327,11 +354,7 @@ class ViewerWindow(QMainWindow):
             self._single.set_placeholder("No images match the filter.")
             return
 
-        if current_path:
-            self._pos = self.index.find_path(current_path)
-        else:
-            self._pos = 0
-
+        self._pos = self.index.find_path(current_path) if current_path else 0
         self._show_current()
         self.cache.preload_around(self._pos, self.index.display)
 
@@ -369,7 +392,7 @@ class ViewerWindow(QMainWindow):
         self.index.rename(old_path, restored_path)
         self._show_current()
 
-    # ── settings ─────────────────────────────────────────────────────────────
+    # ── settings dialogs ─────────────────────────────────────────────────────
 
     def _edit_categories(self) -> None:
         dlg = CategoriesDialog(self.settings.categories, self)
@@ -407,18 +430,16 @@ class ViewerWindow(QMainWindow):
         if in_grid:
             if no_mod:
                 if key == Qt.Key.Key_Left:
-                    sel = (self._grid.selected - 1) % 2 + (self._grid.selected // 2) * 2
-                    self._grid.set_selection(sel)
+                    self._grid.move_selection(-1, 0)
                     return
                 if key == Qt.Key.Key_Right:
-                    sel = (self._grid.selected + 1) % 2 + (self._grid.selected // 2) * 2
-                    self._grid.set_selection(sel)
+                    self._grid.move_selection(1, 0)
                     return
                 if key == Qt.Key.Key_Up:
-                    self._grid.set_selection((self._grid.selected - 2) % 4)
+                    self._grid.move_selection(0, -1)
                     return
                 if key == Qt.Key.Key_Down:
-                    self._grid.set_selection((self._grid.selected + 2) % 4)
+                    self._grid.move_selection(0, 1)
                     return
                 if key == Qt.Key.Key_Space:
                     self._grid.toggle_mark()
@@ -429,32 +450,43 @@ class ViewerWindow(QMainWindow):
                 if key == Qt.Key.Key_K:
                     self._grid.mark_all_except(self._grid.selected)
                     return
-                if key == Qt.Key.Key_Return or key == Qt.Key.Key_Enter:
-                    # Jump to single view at selected slot
-                    self._pos = self._grid_offset + self._grid.selected
-                    self._pos = max(0, min(len(self.index) - 1, self._pos))
+                if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    self._pos = min(
+                        len(self.index) - 1,
+                        max(0, self._grid_offset + self._grid.selected),
+                    )
+                    self._zoom_level = 0
                     self._exit_grid()
                     return
                 if key == Qt.Key.Key_PageDown:
+                    cc = self._grid.cell_count
                     self._grid_offset = min(
-                        self._grid_offset + 4, max(0, len(self.index) - 4)
+                        self._grid_offset + cc, max(0, len(self.index) - cc)
                     )
                     self._pos = self._grid_offset
                     self._refresh_grid()
                     return
                 if key == Qt.Key.Key_PageUp:
-                    self._grid_offset = max(0, self._grid_offset - 4)
+                    cc = self._grid.cell_count
+                    self._grid_offset = max(0, self._grid_offset - cc)
                     self._pos = self._grid_offset
                     self._refresh_grid()
+                    return
+                if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+                    self._zoom(-1)
+                    return
+                if key == Qt.Key.Key_Minus:
+                    self._zoom(1)
                     return
             if shift and key == Qt.Key.Key_Delete:
                 self._delete_grid_marked(permanent=True)
                 return
-            if key == Qt.Key.Key_Tab or key == Qt.Key.Key_Escape:
+            if key in (Qt.Key.Key_Tab, Qt.Key.Key_Escape):
+                self._zoom_level = 0
                 self._exit_grid()
                 return
 
-        # ── single-view navigation ────────────────────────────────────────
+        # ── single-view shortcuts ─────────────────────────────────────────
         if no_mod:
             if key in (Qt.Key.Key_Right, Qt.Key.Key_Space):
                 self._navigate(1)
@@ -475,10 +507,13 @@ class ViewerWindow(QMainWindow):
                 self._navigate(len(self.index))
                 return
             if key == Qt.Key.Key_Tab:
-                self._enter_grid()
+                self._tab_toggle()
                 return
             if key == Qt.Key.Key_Escape:
-                self._clear_filter()
+                if self.index.is_filtered:
+                    self._clear_filter()
+                else:
+                    self.close()
                 return
             if key == Qt.Key.Key_Delete:
                 self._delete_current(permanent=False)
@@ -493,8 +528,17 @@ class ViewerWindow(QMainWindow):
                 self.settings.show_overlay = not self.settings.show_overlay
                 self._single.set_overlay_visible(self.settings.show_overlay)
                 return
+            if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+                self._zoom(-1)   # zoom in: fewer images (already single → no-op)
+                return
+            if key == Qt.Key.Key_Minus:
+                self._zoom(1)    # zoom out: enter grid
+                return
+            if key == Qt.Key.Key_Slash or key == Qt.Key.Key_Question:
+                HelpDialog(self).exec()
+                return
 
-            # Category keys (any single uppercase letter in categories)
+            # Category keys
             if Qt.Key.Key_A <= key <= Qt.Key.Key_Z:
                 char = chr(key)
                 if char in self.settings.categories:
@@ -512,6 +556,10 @@ class ViewerWindow(QMainWindow):
             self._delete_current(permanent=True)
             return
 
+        if shift and key == Qt.Key.Key_Slash:   # ? on most layouts
+            HelpDialog(self).exec()
+            return
+
         if ctrl:
             if key == Qt.Key.Key_Z:
                 self._undo()
@@ -525,7 +573,7 @@ class ViewerWindow(QMainWindow):
             if key == Qt.Key.Key_E:
                 self._edit_categories()
                 return
-            if key in (Qt.Key.Key_Q, Qt.Key.Key_W):
+            if key in (Qt.Key.Key_Q, Qt.Key.Key_W, Qt.Key.Key_C):
                 self.close()
                 return
 
@@ -546,7 +594,6 @@ class ViewerWindow(QMainWindow):
     # ── helpers ───────────────────────────────────────────────────────────────
 
     def _status_flash(self, message: str) -> None:
-        """Briefly show a message in the overlay."""
         prev = self._single._overlay_text
         self._single.set_overlay(message)
         QTimer.singleShot(2000, lambda: self._single.set_overlay(prev))
