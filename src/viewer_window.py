@@ -297,16 +297,18 @@ class ViewerWindow(QMainWindow):
         paths = self._grid.marked_paths
         if not paths:
             return
-        names = "\n".join(p.name for p in paths)
-        verb = "permanently delete" if permanent else "move to trash"
-        reply = QMessageBox.question(
-            self,
-            "Confirm deletion",
-            f"{verb.capitalize()} {len(paths)} image(s)?\n\n{names}",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
+
+        # Identify the surviving (unmarked) paths before deletion so we can
+        # centre the grid on one of them afterwards.
+        marked_set = set(paths)
+        cc = self._grid.cell_count
+        survivors = [
+            self.index[self._grid_offset + s]
+            for s in range(cc)
+            if self._grid_offset + s < len(self.index)
+            and self.index[self._grid_offset + s] not in marked_set
+        ]
+
         for p in paths:
             try:
                 if permanent:
@@ -317,10 +319,21 @@ class ViewerWindow(QMainWindow):
                 self.index.delete(p)
             except Exception:
                 pass
-        cc = self._grid.cell_count
-        self._pos = min(self._pos, max(0, len(self.index) - 1))
-        self._grid_offset = (self._pos // cc) * cc
+
         self._grid.clear_marks()
+
+        # Centre grid on the first surviving image, or fall back gracefully.
+        anchor = survivors[0] if survivors else None
+        n = len(self.index.display)
+        if anchor and n:
+            self._pos = self.index.find_path(anchor)
+            # Align offset so anchor lands in the middle column/row if possible
+            half = cc // 2
+            self._grid_offset = max(0, min(n - cc, self._pos - half))
+        else:
+            self._pos = min(self._pos, max(0, n - 1))
+            self._grid_offset = max(0, min(n - cc, (self._pos // cc) * cc))
+
         self._refresh_grid()
         self.cache.preload_around(self._pos, self.index.display)
 

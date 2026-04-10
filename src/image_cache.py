@@ -32,7 +32,7 @@ class ImageCache:
     """
 
     # Hold enough images for the full preload window on both sides plus slack.
-    MAX_SIZE = 36
+    MAX_SIZE = 200
 
     def __init__(self, preload_ahead: int = PAGE_STEP, preload_behind: int = PAGE_STEP) -> None:
         self.preload_ahead = preload_ahead
@@ -41,7 +41,7 @@ class ImageCache:
         self._cache: OrderedDict[Path, QImage] = OrderedDict()
         self._pending: set[Path] = set()
         self._lock = threading.Lock()
-        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="img-load")
+        self._pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="img-load")
 
     # ── public API ────────────────────────────────────────────────────────────
 
