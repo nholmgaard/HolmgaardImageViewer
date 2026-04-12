@@ -20,6 +20,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "show_overlay": True,
     "filter_category": None,
     "filter_pattern": None,
+    "filter_exclude_pattern": None,
 }
 
 
@@ -95,6 +96,14 @@ class SettingsManager:
     @filter_pattern.setter
     def filter_pattern(self, value: Optional[str]) -> None:
         self._data["filter_pattern"] = value
+
+    @property
+    def filter_exclude_pattern(self) -> Optional[str]:
+        return self._data.get("filter_exclude_pattern")
+
+    @filter_exclude_pattern.setter
+    def filter_exclude_pattern(self, value: Optional[str]) -> None:
+        self._data["filter_exclude_pattern"] = value
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────

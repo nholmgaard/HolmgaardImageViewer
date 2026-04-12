@@ -59,13 +59,14 @@ class GoToDateDialog(QDialog):
 
 
 class FilterDialog(QDialog):
-    """Filter images by category and/or filename pattern."""
+    """Filter images by category and/or filename pattern, with optional exclusion."""
 
     def __init__(
         self,
         categories: dict[str, str],
         current_category: Optional[str],
         current_pattern: Optional[str],
+        current_exclude: Optional[str] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -99,10 +100,17 @@ class FilterDialog(QDialog):
         # mutual exclusion: clicking one deselects others
         self._cat_group.buttonClicked.connect(self._on_cat_clicked)
 
-        # ── pattern section ───────────────────────────────────────────────
+        # ── include pattern ───────────────────────────────────────────────
         self._pattern_edit = QLineEdit(current_pattern or "")
         self._pattern_edit.setPlaceholderText("Filename contains…")
         self._pattern_edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:4px;")
+
+        # ── exclude pattern ───────────────────────────────────────────────
+        self._exclude_edit = QLineEdit(current_exclude or "")
+        self._exclude_edit.setPlaceholderText("Filename does not contain…")
+        self._exclude_edit.setStyleSheet(
+            "background:#2d2d2d;color:#e0a0a0;padding:4px;"
+        )
 
         clear_btn = QPushButton("Clear filter")
         clear_btn.clicked.connect(self._clear)
@@ -116,8 +124,10 @@ class FilterDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(cat_label)
         layout.addLayout(cat_row)
-        layout.addWidget(QLabel("Name pattern:"))
+        layout.addWidget(QLabel("Include pattern:"))
         layout.addWidget(self._pattern_edit)
+        layout.addWidget(QLabel("Exclude pattern:"))
+        layout.addWidget(self._exclude_edit)
         layout.addWidget(clear_btn)
         layout.addWidget(buttons)
 
@@ -131,6 +141,7 @@ class FilterDialog(QDialog):
         for btn in self._cat_group.buttons():
             btn.setChecked(btn.objectName() == "")
         self._pattern_edit.clear()
+        self._exclude_edit.clear()
 
     @property
     def selected_category(self) -> Optional[str]:
@@ -142,6 +153,11 @@ class FilterDialog(QDialog):
     @property
     def pattern(self) -> Optional[str]:
         text = self._pattern_edit.text().strip()
+        return text or None
+
+    @property
+    def exclude_pattern(self) -> Optional[str]:
+        text = self._exclude_edit.text().strip()
         return text or None
 
 
@@ -394,7 +410,7 @@ EDITING
   Ctrl+Shift+C      Copy all filtered images to a subdir of the image root
   Ctrl+Z            Undo last rename
   Ctrl+G            Go to date…
-  F                 Filter by category or filename pattern
+  F                 Filter by category / filename pattern / exclude pattern
   I                 Toggle info overlay
 
 GRID VIEW  (2×2 / 3×3 / 4×4 / 5×5)

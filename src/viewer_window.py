@@ -123,12 +123,11 @@ class ViewerWindow(QMainWindow):
         self.cache.preload_around(self._pos, self.index.display)
 
     def _apply_saved_filter(self) -> None:
-        cat = self.settings.filter_category
-        pat = self.settings.filter_pattern
-        if cat:
-            self.index.filter_by_category(cat, self.file_mgr.known_categories)
-        elif pat:
-            self.index.filter_by_pattern(pat)
+        cat     = self.settings.filter_category
+        pat     = self.settings.filter_pattern
+        exclude = self.settings.filter_exclude_pattern
+        if cat or pat or exclude:
+            self._apply_filter(cat, pat, exclude)
 
     # ── display ───────────────────────────────────────────────────────────────
 
@@ -514,29 +513,65 @@ class ViewerWindow(QMainWindow):
 
     # ── filter ────────────────────────────────────────────────────────────────
 
+    def _apply_filter(self, cat: Optional[str], pat: Optional[str],
+                      exclude: Optional[str]) -> None:
+        """Build and apply the active filter from its three independent axes.
+
+        *cat* and *pat* are mutually exclusive include conditions; *exclude*
+        removes images regardless of whether an include condition is set.
+        Any combination of None values is valid — if all three are None the
+        filter is cleared.
+        """
+        known = self.file_mgr.known_categories
+
+        if cat:
+            def include_func(p: Path) -> bool:
+                _, cats, _ = parse_filename(p.stem, known)
+                return cat in cats
+        elif pat:
+            low = pat.lower()
+            def include_func(p: Path) -> bool:  # type: ignore[misc]
+                return low in p.name.lower()
+        else:
+            include_func = None  # type: ignore[assignment]
+
+        if exclude:
+            exc = exclude.lower()
+            def exclude_func(p: Path) -> bool:
+                return exc not in p.name.lower()
+        else:
+            exclude_func = None  # type: ignore[assignment]
+
+        if include_func and exclude_func:
+            self.index.set_filter(lambda p: include_func(p) and exclude_func(p))
+        elif include_func:
+            self.index.set_filter(include_func)
+        elif exclude_func:
+            self.index.set_filter(exclude_func)
+        else:
+            self.index.clear_filter()
+
     def _show_filter_dialog(self) -> None:
         dlg = FilterDialog(
             self.settings.categories,
             self.settings.filter_category,
             self.settings.filter_pattern,
+            self.settings.filter_exclude_pattern,
             self,
         )
         if not dlg.exec():
             return
-        cat = dlg.selected_category
-        pat = dlg.pattern
+        cat     = dlg.selected_category
+        pat     = dlg.pattern
+        exclude = dlg.exclude_pattern
 
-        self.settings.filter_category = cat
-        self.settings.filter_pattern = pat
+        self.settings.filter_category       = cat
+        self.settings.filter_pattern        = pat
+        self.settings.filter_exclude_pattern = exclude
 
         current_path = self.index[self._pos] if self.index.display else None
 
-        if cat:
-            self.index.filter_by_category(cat, self.file_mgr.known_categories)
-        elif pat:
-            self.index.filter_by_pattern(pat)
-        else:
-            self.index.clear_filter()
+        self._apply_filter(cat, pat, exclude)
 
         if not self.index.display:
             self._single.set_placeholder("No images match the filter.")
@@ -545,15 +580,18 @@ class ViewerWindow(QMainWindow):
         self._pos = self.index.find_path(current_path) if current_path else 0
         self._show_current()
         self.cache.preload_around(self._pos, self.index.display)
-        action_log.log("FILTER", f"cat={cat!r} pat={pat!r} results={len(self.index)}")
+        action_log.log("FILTER",
+                       f"cat={cat!r} pat={pat!r} exclude={exclude!r} "
+                       f"results={len(self.index)}")
 
     def _clear_filter(self) -> None:
         if not self.index.is_filtered:
             return
         current_path = self.index[self._pos] if self.index.display else None
         self.index.clear_filter()
-        self.settings.filter_category = None
-        self.settings.filter_pattern = None
+        self.settings.filter_category        = None
+        self.settings.filter_pattern         = None
+        self.settings.filter_exclude_pattern = None
         if current_path:
             self._pos = self.index.find_path(current_path)
         self._show_current()
@@ -949,8 +987,9 @@ class ViewerWindow(QMainWindow):
         if not self.index.display:
             return
 
-        cat = self.settings.filter_category
-        pat = self.settings.filter_pattern
+        cat     = self.settings.filter_category
+        pat     = self.settings.filter_pattern
+        exclude = self.settings.filter_exclude_pattern
 
         parts: list[str] = []
         if cat:
@@ -958,6 +997,8 @@ class ViewerWindow(QMainWindow):
             parts.append(f"{cat} {name}")
         if pat:
             parts.append(pat)
+        if exclude:
+            parts.append(f"not-{exclude}")
 
         if not parts:
             self._status_flash("No filter active — set a filter first (F)")
