@@ -162,6 +162,8 @@ class FilterDialog(QDialog):
         layout.addWidget(clear_btn)
         layout.addWidget(buttons)
 
+        self._pattern_edit.setFocus()
+
     def _on_inc_cat_clicked(self, clicked: QPushButton) -> None:
         """Enforce single-selection within include row; clear exclude row if a
         real category is chosen."""
@@ -210,13 +212,13 @@ class FilterDialog(QDialog):
 
     @property
     def pattern(self) -> Optional[str]:
-        text = self._pattern_edit.text().strip()
-        return text or None
+        text = self._pattern_edit.text()
+        return text if text else None
 
     @property
     def exclude_pattern(self) -> Optional[str]:
-        text = self._exclude_edit.text().strip()
-        return text or None
+        text = self._exclude_edit.text()
+        return text if text else None
 
 
 class CaptionDialog(QDialog):

@@ -93,8 +93,7 @@ class ImageIndex:
         self.set_filter(_match)
 
     def filter_by_pattern(self, pattern: str) -> None:
-        low = pattern.lower()
-        self.set_filter(lambda p: low in p.name.lower())
+        self.set_filter(lambda p, _p=pattern: _p in p.name)
 
     # ── navigation helpers ────────────────────────────────────────────────────
 

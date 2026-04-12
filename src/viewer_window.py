@@ -602,9 +602,8 @@ class ViewerWindow(QMainWindow):
                 return _c in cats
             predicates.append(_inc_cat)
         elif pat:
-            low = pat.lower()
-            def _inc_pat(p: Path, _l: str = low) -> bool:
-                return _l in p.name.lower()
+            def _inc_pat(p: Path, _p: str = pat) -> bool:
+                return _p in p.name
             predicates.append(_inc_pat)
 
         # ── exclude predicates (independent) ─────────────────────────────
@@ -615,9 +614,8 @@ class ViewerWindow(QMainWindow):
             predicates.append(_exc_cat)
 
         if exclude_pat:
-            exc = exclude_pat.lower()
-            def _exc_pat(p: Path, _e: str = exc) -> bool:
-                return _e not in p.name.lower()
+            def _exc_pat(p: Path, _e: str = exclude_pat) -> bool:
+                return _e not in p.name
             predicates.append(_exc_pat)
 
         if not predicates:
