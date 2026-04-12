@@ -440,7 +440,7 @@ class HelpDialog(QDialog):
     """Full keyboard-shortcut reference, dismissed by any key or click."""
 
     _HELP = """\
-  ?                 Show this help
+  ?  F1             Show this help
 
 NAVIGATION
   →  ↓  Space       Next image
