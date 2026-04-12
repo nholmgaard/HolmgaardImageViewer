@@ -129,12 +129,12 @@ class ViewerWindow(QMainWindow):
         self.cache.preload_around(self._pos, self.index.display)
 
     def _apply_saved_filter(self) -> None:
-        cat         = self.settings.filter_category
-        pat         = self.settings.filter_pattern
-        exclude_pat = self.settings.filter_exclude_pattern
-        exclude_cat = self.settings.filter_exclude_category
-        if cat or pat or exclude_pat or exclude_cat:
-            self._apply_filter(cat, pat, exclude_cat, exclude_pat)
+        cats         = self.settings.filter_categories
+        pat          = self.settings.filter_pattern
+        exclude_pat  = self.settings.filter_exclude_pattern
+        exclude_cats = self.settings.filter_exclude_categories
+        if cats or pat or exclude_pat or exclude_cats:
+            self._apply_filter(cats, pat, exclude_cats, exclude_pat)
 
     # ── display ───────────────────────────────────────────────────────────────
 
@@ -580,37 +580,37 @@ class ViewerWindow(QMainWindow):
 
     # ── filter ────────────────────────────────────────────────────────────────
 
-    def _apply_filter(self, cat: Optional[str], pat: Optional[str],
-                      exclude_cat: Optional[str],
+    def _apply_filter(self, cats: list, pat: Optional[str],
+                      exclude_cats: list,
                       exclude_pat: Optional[str]) -> None:
         """Build and apply the active filter from its four independent axes.
 
-        *cat* and *pat* are mutually exclusive include conditions (only images
-        matching one of them are kept).  *exclude_cat* and *exclude_pat* are
-        independent exclusion conditions applied on top of any include filter.
-        *cat* and *exclude_cat* are mutually exclusive — the UI prevents both
-        from being set simultaneously, but the logic handles it gracefully.
-        Any combination of None values is valid; all None clears the filter.
+        *cats* (list of category keys) and *pat* are independent include
+        conditions — both can be active simultaneously.  *exclude_cats* and
+        *exclude_pat* are independent exclusion conditions applied on top.
+        Any combination of empty/None values is valid; all empty clears the filter.
         """
         known = self.file_mgr.known_categories
         predicates: list = []
 
-        # ── include predicate (at most one) ───────────────────────────────
-        if cat:
-            def _inc_cat(p: Path, _c: str = cat, _k: set = known) -> bool:
-                _, cats, _ = parse_filename(p.stem, _k)
-                return _c in cats
+        # ── include predicates ────────────────────────────────────────────
+        if cats:
+            cats_set = frozenset(cats)
+            def _inc_cat(p: Path, _cs: frozenset = cats_set, _k: set = known) -> bool:
+                _, img_cats, _ = parse_filename(p.stem, _k)
+                return bool(img_cats & _cs)
             predicates.append(_inc_cat)
-        elif pat:
+        if pat:
             def _inc_pat(p: Path, _p: str = pat) -> bool:
                 return _p in p.name
             predicates.append(_inc_pat)
 
         # ── exclude predicates (independent) ─────────────────────────────
-        if exclude_cat:
-            def _exc_cat(p: Path, _c: str = exclude_cat, _k: set = known) -> bool:
-                _, cats, _ = parse_filename(p.stem, _k)
-                return _c not in cats
+        if exclude_cats:
+            exc_set = frozenset(exclude_cats)
+            def _exc_cat(p: Path, _cs: frozenset = exc_set, _k: set = known) -> bool:
+                _, img_cats, _ = parse_filename(p.stem, _k)
+                return not bool(img_cats & _cs)
             predicates.append(_exc_cat)
 
         if exclude_pat:
@@ -628,27 +628,27 @@ class ViewerWindow(QMainWindow):
     def _show_filter_dialog(self) -> None:
         dlg = FilterDialog(
             self.settings.categories,
-            self.settings.filter_category,
+            self.settings.filter_categories,
             self.settings.filter_pattern,
             self.settings.filter_exclude_pattern,
-            self.settings.filter_exclude_category,
+            self.settings.filter_exclude_categories,
             self,
         )
         if not dlg.exec():
             return
-        cat         = dlg.selected_category
-        pat         = dlg.pattern
-        exclude_pat = dlg.exclude_pattern
-        exclude_cat = dlg.excluded_category
+        cats         = dlg.selected_categories
+        pat          = dlg.pattern
+        exclude_pat  = dlg.exclude_pattern
+        exclude_cats = dlg.excluded_categories
 
-        self.settings.filter_category        = cat
-        self.settings.filter_pattern         = pat
-        self.settings.filter_exclude_pattern = exclude_pat
-        self.settings.filter_exclude_category = exclude_cat
+        self.settings.filter_categories       = cats
+        self.settings.filter_pattern          = pat
+        self.settings.filter_exclude_pattern  = exclude_pat
+        self.settings.filter_exclude_categories = exclude_cats
 
         current_path = self.index[self._pos] if self.index.display else None
 
-        self._apply_filter(cat, pat, exclude_cat, exclude_pat)
+        self._apply_filter(cats, pat, exclude_cats, exclude_pat)
 
         if not self.index.display:
             self._single.set_placeholder("No images match the filter.")
@@ -659,8 +659,8 @@ class ViewerWindow(QMainWindow):
         self._show_current()
         self.cache.preload_around(self._pos, self.index.display)
         action_log.log("FILTER",
-                       f"cat={cat!r} pat={pat!r} "
-                       f"excl_cat={exclude_cat!r} excl_pat={exclude_pat!r} "
+                       f"cats={cats!r} pat={pat!r} "
+                       f"excl_cats={exclude_cats!r} excl_pat={exclude_pat!r} "
                        f"results={len(self.index)}")
 
     def _clear_filter(self) -> None:
@@ -668,10 +668,10 @@ class ViewerWindow(QMainWindow):
             return
         current_path = self.index[self._pos] if self.index.display else None
         self.index.clear_filter()
-        self.settings.filter_category         = None
-        self.settings.filter_pattern          = None
-        self.settings.filter_exclude_pattern  = None
-        self.settings.filter_exclude_category = None
+        self.settings.filter_categories        = []
+        self.settings.filter_pattern           = None
+        self.settings.filter_exclude_pattern   = None
+        self.settings.filter_exclude_categories = []
         if current_path:
             self._pos = self.index.find_path(current_path)
         self._show_current()
@@ -1072,20 +1072,21 @@ class ViewerWindow(QMainWindow):
         if not self.index.display:
             return
 
-        cat         = self.settings.filter_category
-        pat         = self.settings.filter_pattern
-        exclude_pat = self.settings.filter_exclude_pattern
-        exclude_cat = self.settings.filter_exclude_category
+        cats         = self.settings.filter_categories
+        pat          = self.settings.filter_pattern
+        exclude_pat  = self.settings.filter_exclude_pattern
+        exclude_cats = self.settings.filter_exclude_categories
 
         parts: list[str] = []
-        if cat:
-            name = self.settings.categories.get(cat, cat)
-            parts.append(f"{cat} {name}")
+        if cats:
+            keys = "".join(sorted(cats))
+            names = "+".join(self.settings.categories.get(c, c) for c in sorted(cats))
+            parts.append(f"{keys} {names}")
         if pat:
             parts.append(pat)
-        if exclude_cat:
-            exc_name = self.settings.categories.get(exclude_cat, exclude_cat)
-            parts.append(f"not-{exclude_cat} {exc_name}")
+        if exclude_cats:
+            exc_keys = "".join(sorted(exclude_cats))
+            parts.append(f"not-{exc_keys}")
         if exclude_pat:
             parts.append(f"not-{exclude_pat}")
 

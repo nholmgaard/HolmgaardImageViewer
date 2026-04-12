@@ -18,10 +18,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "T": "Temporary",
     },
     "show_overlay": True,
-    "filter_category": None,
+    "filter_categories": [],
     "filter_pattern": None,
     "filter_exclude_pattern": None,
-    "filter_exclude_category": None,
+    "filter_exclude_categories": [],
 }
 
 
@@ -83,12 +83,16 @@ class SettingsManager:
         self._data["show_overlay"] = value
 
     @property
-    def filter_category(self) -> Optional[str]:
-        return self._data.get("filter_category")
+    def filter_categories(self) -> list:
+        v = self._data.get("filter_categories", [])
+        # Migrate legacy single-string value saved by older versions.
+        if isinstance(v, str):
+            return [v] if v else []
+        return v or []
 
-    @filter_category.setter
-    def filter_category(self, value: Optional[str]) -> None:
-        self._data["filter_category"] = value
+    @filter_categories.setter
+    def filter_categories(self, value: list) -> None:
+        self._data["filter_categories"] = value
 
     @property
     def filter_pattern(self) -> Optional[str]:
@@ -107,12 +111,15 @@ class SettingsManager:
         self._data["filter_exclude_pattern"] = value
 
     @property
-    def filter_exclude_category(self) -> Optional[str]:
-        return self._data.get("filter_exclude_category")
+    def filter_exclude_categories(self) -> list:
+        v = self._data.get("filter_exclude_categories", [])
+        if isinstance(v, str):
+            return [v] if v else []
+        return v or []
 
-    @filter_exclude_category.setter
-    def filter_exclude_category(self, value: Optional[str]) -> None:
-        self._data["filter_exclude_category"] = value
+    @filter_exclude_categories.setter
+    def filter_exclude_categories(self, value: list) -> None:
+        self._data["filter_exclude_categories"] = value
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────

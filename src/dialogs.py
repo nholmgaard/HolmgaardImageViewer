@@ -7,7 +7,6 @@ from typing import Optional
 
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QDateEdit,
     QDialog,
     QDialogButtonBox,
@@ -68,66 +67,64 @@ class FilterDialog(QDialog):
     def __init__(
         self,
         categories: dict[str, str],
-        current_category: Optional[str],
+        current_categories: list,
         current_pattern: Optional[str],
         current_exclude_pat: Optional[str] = None,
-        current_exclude_cat: Optional[str] = None,
+        current_exclude_cats: Optional[list] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
+        if current_exclude_cats is None:
+            current_exclude_cats = []
         self.setWindowTitle("Filter images")
         self.setStyleSheet(_DARK)
         self.setMinimumWidth(360)
 
         # ── include-category row ──────────────────────────────────────────
+        self._inc_btns: list[QPushButton] = []
         inc_cat_row = QHBoxLayout()
-        self._cat_group = QButtonGroup(self)
-        self._cat_group.setExclusive(False)
 
-        none_btn = QPushButton("All")
-        none_btn.setCheckable(True)
-        none_btn.setStyleSheet(_BTN)
-        none_btn.setChecked(current_category is None)
-        none_btn.setObjectName("")
-        self._cat_group.addButton(none_btn)
-        inc_cat_row.addWidget(none_btn)
+        none_inc = QPushButton("None")
+        none_inc.setStyleSheet(_BTN)
+        none_inc.clicked.connect(lambda: self._set_btns(self._inc_btns, False))
+        inc_cat_row.addWidget(none_inc)
+
+        all_inc = QPushButton("All")
+        all_inc.setStyleSheet(_BTN)
+        all_inc.clicked.connect(lambda: self._set_btns(self._inc_btns, True))
+        inc_cat_row.addWidget(all_inc)
 
         for key, name in categories.items():
             btn = QPushButton(f"{key} – {name}")
             btn.setCheckable(True)
             btn.setStyleSheet(_BTN)
-            btn.setChecked(key == current_category)
+            btn.setChecked(key in current_categories)
             btn.setObjectName(key)
-            self._cat_group.addButton(btn)
+            self._inc_btns.append(btn)
             inc_cat_row.addWidget(btn)
 
-        self._cat_group.buttonClicked.connect(self._on_inc_cat_clicked)
-
         # ── exclude-category row ──────────────────────────────────────────
-        # Selecting an exclude category is mutually exclusive with selecting
-        # an include category — they clear each other.
+        self._exc_btns: list[QPushButton] = []
         exc_cat_row = QHBoxLayout()
-        self._exc_cat_group = QButtonGroup(self)
-        self._exc_cat_group.setExclusive(False)
 
-        none_excl_btn = QPushButton("None")
-        none_excl_btn.setCheckable(True)
-        none_excl_btn.setStyleSheet(_BTN_EXCL)
-        none_excl_btn.setChecked(current_exclude_cat is None)
-        none_excl_btn.setObjectName("")
-        self._exc_cat_group.addButton(none_excl_btn)
-        exc_cat_row.addWidget(none_excl_btn)
+        none_exc = QPushButton("None")
+        none_exc.setStyleSheet(_BTN_EXCL)
+        none_exc.clicked.connect(lambda: self._set_btns(self._exc_btns, False))
+        exc_cat_row.addWidget(none_exc)
+
+        all_exc = QPushButton("All")
+        all_exc.setStyleSheet(_BTN_EXCL)
+        all_exc.clicked.connect(lambda: self._set_btns(self._exc_btns, True))
+        exc_cat_row.addWidget(all_exc)
 
         for key, name in categories.items():
             btn = QPushButton(f"{key} – {name}")
             btn.setCheckable(True)
             btn.setStyleSheet(_BTN_EXCL)
-            btn.setChecked(key == current_exclude_cat)
+            btn.setChecked(key in current_exclude_cats)
             btn.setObjectName(key)
-            self._exc_cat_group.addButton(btn)
+            self._exc_btns.append(btn)
             exc_cat_row.addWidget(btn)
-
-        self._exc_cat_group.buttonClicked.connect(self._on_exc_cat_clicked)
 
         # ── include pattern ───────────────────────────────────────────────
         self._pattern_edit = QLineEdit(current_pattern or "")
@@ -164,51 +161,23 @@ class FilterDialog(QDialog):
 
         self._pattern_edit.setFocus()
 
-    def _on_inc_cat_clicked(self, clicked: QPushButton) -> None:
-        """Enforce single-selection within include row; clear exclude row if a
-        real category is chosen."""
-        for btn in self._cat_group.buttons():
-            if btn is not clicked:
-                btn.setChecked(False)
-        clicked.setChecked(True)
-        # Including a specific category clears any exclude-category selection.
-        if clicked.objectName():
-            for btn in self._exc_cat_group.buttons():
-                btn.setChecked(btn.objectName() == "")
-
-    def _on_exc_cat_clicked(self, clicked: QPushButton) -> None:
-        """Enforce single-selection within exclude row; clear include row if a
-        real category is chosen."""
-        for btn in self._exc_cat_group.buttons():
-            if btn is not clicked:
-                btn.setChecked(False)
-        clicked.setChecked(True)
-        # Excluding a specific category clears any include-category selection.
-        if clicked.objectName():
-            for btn in self._cat_group.buttons():
-                btn.setChecked(btn.objectName() == "")
+    def _set_btns(self, btns: list[QPushButton], checked: bool) -> None:
+        for btn in btns:
+            btn.setChecked(checked)
 
     def _clear(self) -> None:
-        for btn in self._cat_group.buttons():
-            btn.setChecked(btn.objectName() == "")
-        for btn in self._exc_cat_group.buttons():
-            btn.setChecked(btn.objectName() == "")
+        self._set_btns(self._inc_btns, False)
+        self._set_btns(self._exc_btns, False)
         self._pattern_edit.clear()
         self._exclude_edit.clear()
 
     @property
-    def selected_category(self) -> Optional[str]:
-        for btn in self._cat_group.buttons():
-            if btn.isChecked() and btn.objectName():
-                return btn.objectName()
-        return None
+    def selected_categories(self) -> list[str]:
+        return [btn.objectName() for btn in self._inc_btns if btn.isChecked()]
 
     @property
-    def excluded_category(self) -> Optional[str]:
-        for btn in self._exc_cat_group.buttons():
-            if btn.isChecked() and btn.objectName():
-                return btn.objectName()
-        return None
+    def excluded_categories(self) -> list[str]:
+        return [btn.objectName() for btn in self._exc_btns if btn.isChecked()]
 
     @property
     def pattern(self) -> Optional[str]:
