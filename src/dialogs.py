@@ -444,7 +444,7 @@ class HelpDialog(QDialog):
 
 NAVIGATION
   →  ↓  Space       Next image
-  ←  ↑  Backspace   Previous image
+  ←  ↑             Previous image
   PageDown / PageUp  Jump ±10 (accelerates when held)
   Home / End        First / last image
 

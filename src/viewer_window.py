@@ -960,7 +960,7 @@ class ViewerWindow(QMainWindow):
             if key in (Qt.Key.Key_Right, Qt.Key.Key_Down, Qt.Key.Key_Space):
                 self._navigate(self._accel_multiplier(key, event))
                 return
-            if key in (Qt.Key.Key_Left, Qt.Key.Key_Up, Qt.Key.Key_Backspace):
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_Up):
                 self._navigate(-self._accel_multiplier(key, event))
                 return
             if key == Qt.Key.Key_PageDown:
