@@ -50,6 +50,7 @@ from typing import Optional
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QImage, QImageReader
 
+from . import action_log
 from .image_index import VIDEO_EXTENSIONS
 
 # How far a single Page Down / Page Up jumps (must match viewer_window).
@@ -467,8 +468,14 @@ def _ensure_video_thumb(path: Path) -> Optional[Path]:
         )
         if result.returncode == 0 and thumb.exists():
             return thumb
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+        stderr = result.stderr.decode(errors="replace").strip()
+        action_log.log("FFMPEG_ERROR",
+                       f"rc={result.returncode}  {path.name}"
+                       + (f"  {stderr[-200:]}" if stderr else ""))
+    except OSError as exc:
+        action_log.log("FFMPEG_ERROR", f"not found or not executable: {exc}")
+    except subprocess.TimeoutExpired:
+        action_log.log("FFMPEG_ERROR", f"timeout  {path.name}")
     return None
 
 
