@@ -19,7 +19,6 @@ from PySide6.QtWidgets import QWidget
 _SEL_COLOR  = QColor(0, 120, 215)
 _DEL_COLOR  = QColor(200, 30, 30, 180)
 _FONT_FILE  = QFont("monospace", 10)
-_FONT_SLOT  = QFont("monospace", 9)
 _FONT_X     = QFont("sans-serif", 36, QFont.Weight.Bold)
 _FONT_STATUS = QFont("monospace", 11)
 _LABEL_H  = 22
@@ -255,14 +254,6 @@ class GridView(QWidget):
             name,
         )
 
-        # ── slot number ────────────────────────────────────────────────────
-        painter.setPen(QColor(90, 90, 90))
-        painter.setFont(_FONT_SLOT)
-        painter.drawText(
-            QRect(rect.x() + 4, rect.y() + 4, 22, 18),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-            str(slot + 1),
-        )
 
     def _slot_at(self, pos: QPoint) -> Optional[int]:
         for slot, rect in enumerate(self._cell_rects()):

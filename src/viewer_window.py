@@ -23,7 +23,7 @@ from .dialogs import (
 )
 from .file_manager import FileManager, TIMESTAMP_RE, get_image_timestamp
 from .grid_view import GridView
-from .image_cache import ImageCache
+from .image_cache import ImageCache, PAGE_STEP
 from .image_index import ImageIndex, format_filename, parse_filename
 from .settings_manager import SettingsManager
 from .single_view import SingleView
@@ -56,6 +56,10 @@ class ViewerWindow(QMainWindow):
         self._repeat_count: int    = 0    # auto-repeat events for this key
         self._repeat_last_t: float = 0.0  # monotonic time of last auto-repeat
         self._repeat_interval: float = 0.0  # measured inter-repeat interval (s)
+
+        # Grid directional-scroll streak (for progressive preload depth)
+        self._grid_scroll_dir: int    = 0   # last scroll direction: +1, -1, or 0
+        self._grid_scroll_streak: int = 0   # consecutive scrolls in same direction
 
         self._setup_ui()
         action_log.log_session_start()
@@ -213,12 +217,20 @@ class ViewerWindow(QMainWindow):
 
         self._grid_offset and self._pos must already be updated by the caller.
         """
-        cols = self._grid.cols
-        cc   = self._grid.cell_count
-        n    = len(self.index.display)
+        cols      = self._grid.cols
+        cc        = self._grid.cell_count
+        n         = len(self.index.display)
+        direction = 1 if delta_rows > 0 else -1
 
+        # ── directional streak tracking ───────────────────────────────────
+        if direction == self._grid_scroll_dir:
+            self._grid_scroll_streak = min(self._grid_scroll_streak + 1, 200)
+        else:
+            self._grid_scroll_dir    = direction
+            self._grid_scroll_streak = 1
+
+        # ── collect new-row thumbnails ────────────────────────────────────
         if delta_rows > 0:
-            # Collect images for the new bottom row (slots cc-cols .. cc-1).
             new_items: list[tuple] = []
             for j in range(cols):
                 di = self._grid_offset + (cc - cols) + j
@@ -229,7 +241,6 @@ class ViewerWindow(QMainWindow):
                 else:
                     new_items.append((None, None))
         else:
-            # Collect images for the new top row (slots 0 .. cols-1).
             new_items = []
             for j in range(cols):
                 di = self._grid_offset + j
@@ -245,14 +256,32 @@ class ViewerWindow(QMainWindow):
         sel = max(0, min(cc - 1, self._pos - self._grid_offset))
         self._grid.set_selection(sel)
 
-        ahead = max(self.cache.preload_ahead, cc * 2)
-        self.cache.preload_around(self._pos, self.index.display,
-                                  ahead=ahead,
-                                  behind=max(self.cache.preload_behind, cc))
+        # ── directional preload with grid-size-aware depth ────────────────
+        # Base multiplier covers 2 full grid pages; grows by 1 per 10 rows
+        # of continuous same-direction scrolling.  This ensures:
+        #   2×2 → look ≥ 10   (PAGE_STEP)
+        #   3×3 → look ≥ 20
+        #   4×4 → look ≥ 40
+        #   5×5 → look ≥ 50
+        # and cancels stale jobs from a previous direction immediately.
+        base_mult   = max(1, cc * 2 // PAGE_STEP)
+        streak_mult = self._grid_scroll_streak // 10
+        multiplier  = min(base_mult + streak_mult, 15)
+        self.cache.preload_directional(self._pos, self.index.display,
+                                       direction, multiplier)
+
         self._grid.set_status(self._pos + 1, n, self.index.is_filtered)
 
-        # Schedule a poll only if the new row has cells still loading.
-        if any(img is None and path is not None for img, path in new_items):
+        miss_count = sum(1 for img, path in new_items
+                         if img is None and path is not None)
+        action_log.log("GRID_SCROLL",
+                       f"dir={'+' if direction > 0 else '-'} "
+                       f"streak={self._grid_scroll_streak} "
+                       f"mult={multiplier} "
+                       f"miss={miss_count}/{cols} "
+                       f"pos={self._pos}")
+
+        if miss_count:
             QTimer.singleShot(80, self._grid_poll)
 
     def _grid_poll(self) -> None:
@@ -285,13 +314,14 @@ class ViewerWindow(QMainWindow):
             return
         self._pos = max(0, min(n - 1, self._pos + delta))
         self._show_current()
-        multiplier = abs(delta)
+        multiplier = max(1, abs(delta))
         direction  = 1 if delta > 0 else -1
-        if multiplier > 1:
-            self.cache.preload_directional(self._pos, self.index.display,
-                                           direction, multiplier)
-        else:
-            self.cache.preload_around(self._pos, self.index.display)
+        # Always use directional preload — even at multiplier=1 this cancels
+        # stale jobs from a previous opposite-direction run, ending the
+        # warm-up delay that otherwise persists until all queued backward jobs
+        # drain through the thread pool.
+        self.cache.preload_directional(self._pos, self.index.display,
+                                       direction, multiplier)
         action_log.log("NAVIGATE", f"pos={self._pos}  {self.index[self._pos].name}")
 
     # ── zoom ──────────────────────────────────────────────────────────────────
@@ -327,6 +357,8 @@ class ViewerWindow(QMainWindow):
     def _enter_grid(self) -> None:
         cc = self._grid.cell_count
         self._grid_offset = (self._pos // cc) * cc
+        self._grid_scroll_dir = 0
+        self._grid_scroll_streak = 0
         self._grid.clear_marks()
         self._refresh_grid()
         n = len(self.index.display)
