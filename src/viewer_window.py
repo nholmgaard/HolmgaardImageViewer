@@ -957,10 +957,10 @@ class ViewerWindow(QMainWindow):
 
         # ── single-view shortcuts ─────────────────────────────────────────
         if no_mod:
-            if key in (Qt.Key.Key_Right, Qt.Key.Key_Space):
+            if key in (Qt.Key.Key_Right, Qt.Key.Key_Down, Qt.Key.Key_Space):
                 self._navigate(self._accel_multiplier(key, event))
                 return
-            if key in (Qt.Key.Key_Left, Qt.Key.Key_Backspace):
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_Up, Qt.Key.Key_Backspace):
                 self._navigate(-self._accel_multiplier(key, event))
                 return
             if key == Qt.Key.Key_PageDown:

@@ -118,8 +118,8 @@ Examples:
 
 | Key | Action |
 |-----|--------|
-| `→` / `Space` | Next image |
-| `←` / `Backspace` | Previous image |
+| `→` / `↓` / `Space` | Next image |
+| `←` / `↑` / `Backspace` | Previous image |
 | `PageDown/Up` | Jump ±10 (accelerates) |
 | `-` / `+` | Zoom out / in (grid size) |
 | `Tab` | Toggle 2×2 grid |
