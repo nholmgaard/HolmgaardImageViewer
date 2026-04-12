@@ -173,7 +173,11 @@ class ViewerWindow(QMainWindow):
             parts.append(tag)
 
         total = len(self.index)
-        filter_note = f"  (filtered: {total})" if self.index.is_filtered else ""
+        if self.index.is_filtered:
+            grand = self.index.total_count
+            filter_note = f"  (of {grand})" if grand > total else ""
+        else:
+            filter_note = ""
         parts.append(f"  {self._pos + 1}\u202f/\u202f{total}{filter_note}")
 
         self._single.set_overlay("    ".join(parts))
@@ -203,7 +207,8 @@ class ViewerWindow(QMainWindow):
         ahead = max(self.cache.preload_ahead, cc * 2)
         self.cache.preload_around(self._pos, self.index.display,
                                   ahead=ahead, behind=max(self.cache.preload_behind, cc))
-        self._grid.set_status(self._pos + 1, n, self.index.is_filtered)
+        self._grid.set_status(self._pos + 1, n, self.index.is_filtered,
+                                  self.index.total_count)
 
         # If some cells are still loading, poll until they arrive
         if any_missing:
@@ -281,7 +286,8 @@ class ViewerWindow(QMainWindow):
         self.cache.preload_directional(self._pos, self.index.display,
                                        direction, multiplier, stride=cols)
 
-        self._grid.set_status(self._pos + 1, n, self.index.is_filtered)
+        self._grid.set_status(self._pos + 1, n, self.index.is_filtered,
+                                  self.index.total_count)
 
         miss_count = sum(1 for img, path in new_items
                          if img is None and path is not None)
@@ -876,7 +882,7 @@ class ViewerWindow(QMainWindow):
                                     Qt.KeyboardModifier.ShiftModifier)
 
         # Help — ? is Shift+/ on most keyboards; handle regardless of modifier
-        if key in (Qt.Key.Key_Question, Qt.Key.Key_Slash) and not ctrl:
+        if key in (Qt.Key.Key_Question, Qt.Key.Key_Slash, Qt.Key.Key_F1) and not ctrl:
             HelpDialog(self).exec()
             return
 

@@ -63,8 +63,12 @@ class GridView(QWidget):
         self._reset_slots()
         self.update()
 
-    def set_status(self, pos: int, total: int, filtered: bool) -> None:
-        filter_note = f"  (filtered: {total})" if filtered else ""
+    def set_status(self, pos: int, total: int, filtered: bool,
+                   grand_total: int = 0) -> None:
+        if filtered and grand_total > total:
+            filter_note = f"  (of {grand_total})"
+        else:
+            filter_note = ""
         self._status_text = f"{pos}\u202f/\u202f{total}{filter_note}"
         self.update()
 
