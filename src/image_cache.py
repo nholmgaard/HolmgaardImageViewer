@@ -210,22 +210,44 @@ class ImageCache:
                     + list(range(submit_hi, pos, -1))
 
         with self._lock:
-            # Stride preload: at multiplier > 1 we jump by *multiplier* per
-            # keypress, so the images we'll actually land on are pos±M, pos±2M,
-            # … — not pos±1, pos±2, ….  Submit those at urgent priority first
-            # so workers decode them before filling the inter-stride gaps.
             if multiplier > 1:
+                # Cancel every queued NEAR/FAR job — inter-stride filler images
+                # will never be viewed during acceleration and waste I/O bandwidth
+                # that should go to the positions we'll actually land on.
+                # (URGENT jobs — stride positions from the previous call — are kept.)
+                filler = [p for p, pri in list(self._pending.items())
+                          if pri > _PRI_URGENT]
+                for p in filler:
+                    tok = self._tokens.pop(p, None)
+                    if tok:
+                        tok.set()
+                    self._pending.pop(p, None)
+
+                # Submit stride positions at URGENT.  Slip pos+(M+1) — the first
+                # image at the next acceleration level — right after pos+M so
+                # workers decode it before the rest of the stride sequence.
+                # Result: pos+M, pos+(M+1), pos+2M, pos+3M, …
+                first = True
                 stride_i = pos + direction * multiplier
                 while (0 <= stride_i < n and
                        submit_lo <= stride_i <= submit_hi):
                     self._submit(image_list[stride_i], _PRI_URGENT)
+                    if first:
+                        next_level_first = stride_i + direction  # pos ± (M+1)
+                        if (0 <= next_level_first < n and
+                                next_level_first != stride_i):
+                            self._submit(image_list[next_level_first], _PRI_URGENT)
+                        first = False
                     stride_i += direction * multiplier
+            else:
+                # Steady-state (multiplier == 1): fill all positions in
+                # proximity order so single-step navigation is fully covered.
+                for i in ordered:
+                    if 0 <= i < n:
+                        self._submit(image_list[i], _PRI_NEAR)
 
-            # Cancel everything outside the submit window immediately.
+            # Cancel stale work outside the submit window.
             self._cancel_outside(submit_lo, submit_hi, image_list)
-            for i in ordered:
-                if 0 <= i < n:
-                    self._submit(image_list[i], _PRI_NEAR)
 
     def get(self, path: Path) -> Optional[QImage]:
         with self._lock:
