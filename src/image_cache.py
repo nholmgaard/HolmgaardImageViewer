@@ -210,6 +210,17 @@ class ImageCache:
                     + list(range(submit_hi, pos, -1))
 
         with self._lock:
+            # Stride preload: at multiplier > 1 we jump by *multiplier* per
+            # keypress, so the images we'll actually land on are pos±M, pos±2M,
+            # … — not pos±1, pos±2, ….  Submit those at urgent priority first
+            # so workers decode them before filling the inter-stride gaps.
+            if multiplier > 1:
+                stride_i = pos + direction * multiplier
+                while (0 <= stride_i < n and
+                       submit_lo <= stride_i <= submit_hi):
+                    self._submit(image_list[stride_i], _PRI_URGENT)
+                    stride_i += direction * multiplier
+
             # Cancel everything outside the submit window immediately.
             self._cancel_outside(submit_lo, submit_hi, image_list)
             for i in ordered:

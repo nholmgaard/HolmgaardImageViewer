@@ -833,6 +833,11 @@ class ViewerWindow(QMainWindow):
             self._repeat_count    = 0
             self._repeat_last_t   = 0.0
             self._repeat_interval = 0.0
+            # Fill the inter-stride gaps that were skipped during acceleration
+            # so that nearby images are ready if the user now browses slowly.
+            if (self._stack.currentIndex() == _SINGLE
+                    and len(self.index.display)):
+                self.cache.preload_around(self._pos, self.index.display)
         super().keyReleaseEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # type: ignore[override]
