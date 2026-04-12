@@ -105,6 +105,7 @@ class ViewerWindow(QMainWindow):
                 self._single.set_placeholder(
                     "No image directory configured.\nPress Ctrl+O to set one."
                 )
+                self._single.set_path(None)
                 return
 
         self._scan_and_restore(Path(root))
@@ -140,6 +141,7 @@ class ViewerWindow(QMainWindow):
     def _show_current(self) -> None:
         if not self.index.display:
             self._single.set_placeholder("No images.")
+            self._single.set_path(None)
             return
 
         path = self.index[self._pos]
@@ -147,6 +149,7 @@ class ViewerWindow(QMainWindow):
 
         if self._stack.currentIndex() == _SINGLE:
             self._single.set_image(img)
+            self._single.set_path(path)
             self._update_overlay()
         else:
             self._refresh_grid()
@@ -651,6 +654,7 @@ class ViewerWindow(QMainWindow):
 
         if not self.index.display:
             self._single.set_placeholder("No images match the filter.")
+            self._single.set_path(None)
             return
 
         self._pos = self.index.find_path(current_path) if current_path else 0

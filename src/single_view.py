@@ -10,6 +10,9 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 
+_PATH_BAR_H = 20   # always-visible directory path bar at the very bottom
+
+
 class SingleView(QWidget):
     """Renders one image scaled to fill the widget, with an overlay at the bottom."""
 
@@ -22,6 +25,7 @@ class SingleView(QWidget):
         self._overlay_text = ""
         self._show_overlay = True
         self._error_text = ""
+        self._path_text = ""
 
     # ── public API ────────────────────────────────────────────────────────────
 
@@ -41,6 +45,10 @@ class SingleView(QWidget):
 
     def set_overlay_visible(self, visible: bool) -> None:
         self._show_overlay = visible
+        self.update()
+
+    def set_path(self, path: Optional[Path]) -> None:
+        self._path_text = str(path.parent) if path else ""
         self.update()
 
     # ── painting ──────────────────────────────────────────────────────────────
@@ -73,11 +81,13 @@ class SingleView(QWidget):
         if self._show_overlay and self._overlay_text:
             self._draw_overlay(painter, w, h)
 
+        self._draw_path_bar(painter, w, h)
+
         painter.end()
 
     def _draw_overlay(self, painter: QPainter, w: int, h: int) -> None:
         oh = self.OVERLAY_HEIGHT
-        oy = h - oh
+        oy = h - _PATH_BAR_H - oh
         # Semi-transparent dark bar
         painter.fillRect(0, oy, w, oh, QColor(0, 0, 0, 180))
         painter.setPen(QColor(230, 230, 230))
@@ -86,4 +96,21 @@ class SingleView(QWidget):
             QRect(12, oy, w - 24, oh),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
             self._overlay_text,
+        )
+
+    def _draw_path_bar(self, painter: QPainter, w: int, h: int) -> None:
+        if not self._path_text:
+            return
+        oy = h - _PATH_BAR_H
+        painter.fillRect(0, oy, w, _PATH_BAR_H, QColor(0, 0, 0, 180))
+        painter.setPen(QColor(160, 160, 160))
+        painter.setFont(QFont("monospace", 10))
+        fm = painter.fontMetrics()
+        text = fm.elidedText(
+            self._path_text, Qt.TextElideMode.ElideLeft, w - 16
+        )
+        painter.drawText(
+            QRect(8, oy, w - 16, _PATH_BAR_H),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+            text,
         )
