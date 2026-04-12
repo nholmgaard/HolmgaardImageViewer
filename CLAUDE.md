@@ -109,10 +109,15 @@ Examples:
   "last_image_path": "/path/to/last/viewed.jpg",
   "categories": {"R": "Rostgaardsvej", "W": "Work", "H": "Hobby", "T": "Temporary"},
   "show_overlay": true,
-  "filter_category": null,
-  "filter_pattern": null
+  "filter_categories": [],
+  "filter_pattern": null,
+  "filter_exclude_categories": [],
+  "filter_exclude_pattern": null,
+  "private_exclude_patterns": "*gravid*;nøgen;kort 6"
 }
 ```
+
+`private_exclude_patterns` — semicolon-separated list of fnmatch patterns (e.g. `*gravid*;nøgen;kort 6`). Matched case-insensitively against every path component (filename and each parent directory name). Matching images are excluded at scan time and are invisible in all counts.
 
 ## Key shortcuts (summary)
 

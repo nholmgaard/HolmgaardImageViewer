@@ -22,6 +22,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "filter_pattern": None,
     "filter_exclude_pattern": None,
     "filter_exclude_categories": [],
+    "private_exclude_patterns": "",
 }
 
 
@@ -120,6 +121,14 @@ class SettingsManager:
     @filter_exclude_categories.setter
     def filter_exclude_categories(self, value: list) -> None:
         self._data["filter_exclude_categories"] = value
+
+    @property
+    def private_exclude_patterns(self) -> str:
+        return self._data.get("private_exclude_patterns", "")
+
+    @private_exclude_patterns.setter
+    def private_exclude_patterns(self, value: str) -> None:
+        self._data["private_exclude_patterns"] = value
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────

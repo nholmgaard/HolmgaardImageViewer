@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from pathlib import Path
 from typing import Callable, Optional
@@ -21,6 +22,42 @@ class ImageIndex:
         self._filter_func: Optional[Callable[[Path], bool]] = None
         # Cached result of applying filter; None means cache is invalid
         self._display_cache: Optional[list[Path]] = None
+        # Private exclusion — applied at scan time, never visible in totals
+        self._private_func: Optional[Callable[[Path], bool]] = None
+
+    # ── private exclusion (permanent, invisible) ──────────────────────────────
+
+    def set_private_exclude(self, pattern_str: str) -> None:
+        """Compile semicolon-separated fnmatch patterns for permanent exclusion.
+
+        Patterns are matched case-insensitively against every component of each
+        path (the filename *and* every parent directory name).  A match on any
+        component hides the image and keeps it out of total_count.
+
+        Call before scan() — the exclusion is applied at scan time.
+        """
+        pats = []
+        for raw in pattern_str.split(";"):
+            p = raw.strip().lower()
+            if not p:
+                continue
+            # Patterns with no wildcard chars are treated as substrings.
+            if not any(c in p for c in ("*", "?", "[")):
+                p = f"*{p}*"
+            pats.append(p)
+        if not pats:
+            self._private_func = None
+            return
+
+        def _is_private(path: Path) -> bool:
+            for part in path.parts:
+                low = part.lower()
+                for pat in pats:
+                    if fnmatch.fnmatch(low, pat):
+                        return True
+            return False
+
+        self._private_func = _is_private
 
     # ── building the index ────────────────────────────────────────────────────
 
@@ -45,6 +82,12 @@ class ImageIndex:
                 if f.suffix.lower() in IMAGE_EXTENSIONS:
                     paths.append(f)
                     dates.append(_extract_date(f))
+
+        if self._private_func:
+            pairs = [(p, d) for p, d in zip(paths, dates)
+                     if not self._private_func(p)]
+            paths = [x[0] for x in pairs]
+            dates = [x[1] for x in pairs]
 
         self._all = paths
         self._dates = dates
