@@ -60,6 +60,7 @@ class ViewerWindow(QMainWindow):
         # Grid directional-scroll streak (for progressive preload depth)
         self._grid_scroll_dir: int    = 0   # last scroll direction: +1, -1, or 0
         self._grid_scroll_streak: int = 0   # consecutive scrolls in same direction
+        self._grid_poll_pending: bool = False  # True while a _grid_poll timer is live
 
         self._setup_ui()
         action_log.log_session_start()
@@ -206,7 +207,7 @@ class ViewerWindow(QMainWindow):
 
         # If some cells are still loading, poll until they arrive
         if any_missing:
-            QTimer.singleShot(80, self._grid_poll)
+            self._schedule_grid_poll()
 
     def _grid_scroll_partial(self, delta_rows: int) -> None:
         """Shift the grid by exactly one row using GridView.shift_rows().
@@ -275,8 +276,10 @@ class ViewerWindow(QMainWindow):
         base_mult   = max(1, cc * 2 // PAGE_STEP)
         streak_mult = self._grid_scroll_streak // 10
         multiplier  = min(base_mult + streak_mult, 15)
+        # stride=cols: urgent preload targets actual next rows (pos+cols, pos+2*cols, …)
+        # not the wrong positions that result from using multiplier as stride
         self.cache.preload_directional(self._pos, self.index.display,
-                                       direction, multiplier)
+                                       direction, multiplier, stride=cols)
 
         self._grid.set_status(self._pos + 1, n, self.index.is_filtered)
 
@@ -290,11 +293,25 @@ class ViewerWindow(QMainWindow):
                        f"pos={self._pos}")
 
         if miss_count:
+            self._schedule_grid_poll()
+
+    def _schedule_grid_poll(self) -> None:
+        """Schedule a single _grid_poll callback, ignoring duplicates.
+
+        Using raw QTimer.singleShot on every miss creates one independent timer
+        per scroll event — during a fast scroll dozens accumulate and fire in a
+        burst, each calling _scale / QPixmap.fromImage on the main thread and
+        blocking the event loop for hundreds of milliseconds.  This gate ensures
+        at most one poll callback is outstanding at any time.
+        """
+        if not self._grid_poll_pending:
+            self._grid_poll_pending = True
             QTimer.singleShot(80, self._grid_poll)
 
     def _grid_poll(self) -> None:
         """Called ~80 ms after a non-blocking refresh; fills in any cells that
         have since been loaded by background threads."""
+        self._grid_poll_pending = False
         if self._stack.currentIndex() != _GRID:
             return
         n  = len(self.index.display)
@@ -312,7 +329,7 @@ class ViewerWindow(QMainWindow):
                     if self._grid.slot_image(slot) is None:
                         self._grid.set_slot(slot, img, path)
         if any_missing:
-            QTimer.singleShot(80, self._grid_poll)
+            self._schedule_grid_poll()
 
     # ── navigation ────────────────────────────────────────────────────────────
 

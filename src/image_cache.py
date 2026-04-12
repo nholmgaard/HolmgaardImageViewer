@@ -182,8 +182,15 @@ class ImageCache:
                     self._submit(image_list[i], _PRI_FAR)
 
     def preload_directional(self, pos: int, image_list: list[Path],
-                            direction: int, multiplier: int) -> None:
+                            direction: int, multiplier: int,
+                            stride: int = 0) -> None:
         """Aggressive directional preload for held-key acceleration.
+
+        multiplier — preload depth in units of PAGE_STEP.
+        stride     — actual jump size per navigation event.  0 (default) means
+                     use multiplier as stride (single view: delta == multiplier).
+                     Grid view passes cols so the URGENT stripe lands on the rows
+                     that will actually be shown, not every multiplier-th image.
 
         Submit window: multiplier × PAGE_STEP in the direction of travel,
         PAGE_STEP // 2 in the opposite direction.
@@ -195,6 +202,7 @@ class ImageCache:
         if not n or direction == 0:
             return
 
+        actual_stride = stride if stride > 0 else multiplier
         look  = multiplier * PAGE_STEP
         slack = max(PAGE_STEP // 2, look // 4)   # small reverse buffer
 
@@ -223,22 +231,25 @@ class ImageCache:
                         tok.set()
                     self._pending.pop(p, None)
 
-                # Submit stride positions at URGENT.  Slip pos+(M+1) — the first
-                # image at the next acceleration level — right after pos+M so
-                # workers decode it before the rest of the stride sequence.
-                # Result: pos+M, pos+(M+1), pos+2M, pos+3M, …
+                # Submit stride positions at URGENT using the ACTUAL jump size.
+                # For single view (stride == multiplier), also slip pos±(M+1) right
+                # after pos±M so the next acceleration level's first image is decoded
+                # before the rest of the stride sequence.
+                # Single view (M=5):    pos+5, pos+6, pos+10, pos+15, …
+                # Grid (stride=cols=5): pos+5, pos+10, pos+15, …
                 first = True
-                stride_i = pos + direction * multiplier
+                stride_i = pos + direction * actual_stride
                 while (0 <= stride_i < n and
                        submit_lo <= stride_i <= submit_hi):
                     self._submit(image_list[stride_i], _PRI_URGENT)
-                    if first:
+                    if first and actual_stride == multiplier:
+                        # Single-view only: next acceleration level's first image.
                         next_level_first = stride_i + direction  # pos ± (M+1)
                         if (0 <= next_level_first < n and
                                 next_level_first != stride_i):
                             self._submit(image_list[next_level_first], _PRI_URGENT)
-                        first = False
-                    stride_i += direction * multiplier
+                    first = False
+                    stride_i += direction * actual_stride
             else:
                 # Steady-state (multiplier == 1): fill all positions in
                 # proximity order so single-step navigation is fully covered.
