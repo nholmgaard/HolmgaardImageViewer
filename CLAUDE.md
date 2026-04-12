@@ -4,62 +4,98 @@
 
 Always `git commit` the changes when a feature or fix is complete. Do not wait for the user to ask.
 
-## App overview
+---
 
-Full-screen image viewer built with PySide6 (Qt6), designed for browsing and culling large photo libraries organised in year subdirectories.
+## Design specifications
+
+### Purpose
+Personal full-screen photo viewer for browsing, tagging, and culling a large library of family/hobby photos. Photos are organised in year subdirectories under a single root. The viewer must feel fast and keyboard-driven at all times.
+
+### Views
+- **Single view** — one image fills the screen with an optional info overlay (filename, categories, caption, position).
+- **Grid view** — 2×2, 3×3, 4×4, or 5×5 thumbnails for quick comparison and bulk culling. Switch with `Tab` (toggle 2×2) or `-`/`+` (zoom in/out through sizes).
+- Grid scrolls **vertically only**. Right-arrow at the right edge wraps to the first column of the next row; left-arrow at the left edge wraps to the last column of the previous row.
+- After assigning a category or caption in grid view, the selection automatically advances to the next cell.
+- Empty cells (past the end of the image list) are fully blank — no placeholder, no label.
+
+### Navigation
+- Arrow keys and Space/Backspace move one image at a time.
+- PageDown/PageUp jump ±10.
+- Holding any navigation key accelerates: the multiplier grows by 1 for every ~10 auto-repeat events, adapting automatically to the keyboard's repeat rate. Releasing the key resets immediately.
+- During acceleration, the cache preloads aggressively in the direction of travel. On reversal, a symmetric cancel window (2× look-ahead on both sides) keeps recently loaded images in cache.
+
+### Filename encoding
+All metadata lives in the filename — no sidecar files. The stem format is:
+
+```
+<base> [<CATS> | "-"] [<caption>]
+```
+
+- `base` — the core name, ideally starting with `YYYYMMDD-HHMMSS`
+- `CATS` — one or more uppercase category letters written adjacently, e.g. `R`, `RH`, `RWT`
+- `-` — literal hyphen used as a placeholder when a caption exists but no category
+- `caption` — free text after the category token
+
+Examples:
+- `20221208-125734-Pixel W` — base only
+- `20221208-125734-Pixel W R` — base + category R
+- `20221208-125734-Pixel W RH holiday trip` — base + categories R and H + caption
+- `20221208-125734-Pixel W - holiday trip` — base + caption, no category
+
+### Categories
+- Defined in `settings.json` as single uppercase letters mapped to names (e.g. `R → Rostgaardsvej`).
+- Pressing a category key toggles that category on/off for the current image (additive — multiple categories allowed).
+- `Shift+category` toggles the category and opens a caption dialog.
+- `C` opens the caption dialog without touching categories.
+- Categories are editable at runtime via `Ctrl+E`; new ones can be added with the `+` button.
+
+### Rename (F2)
+- Edits the base portion of the filename; categories and caption are preserved.
+- If the base does not already start with a `YYYYMMDD-HHMMSS` timestamp, one is prepended automatically — sourced from EXIF `DateTimeOriginal`, falling back to file mtime.
+
+### Deletion
+- `Delete` moves to `_deleted/` subfolder (trash). `Shift+Delete` removes permanently.
+- In grid view, mark cells with `Space`, then delete all marked at once. `K` marks all except the selected cell.
+
+### Filtering
+- Filter by category (any image containing that category letter) or by filename substring.
+- The active filter is shown in the overlay/status bar: `167 / 2311  (filtered: 167 of 2311 on R Rostgaardsvej)`.
+- `Escape` clears the filter; a second `Escape` quits.
+
+### Copy filtered images (Ctrl+Shift+C)
+- Copies all currently displayed (filtered) images to `<image_root>/<key> <name>/` (or pattern name).
+- Skips files already present in the destination; reports count.
+- Requires an active filter; shows a message if none is set.
+
+### Clipboard (Ctrl+C)
+- Single view: copies the current image as a pixmap.
+- Grid view with marks: copies a `;`-separated list of full file paths.
+
+### Logging
+- Every user action is appended to `/tmp/HolmgaardImageViewer.log` with wall-clock time and session-relative elapsed time.
+- stdout, stderr, and Qt diagnostic messages are also captured there.
+
+### Performance design
+- Two-level cache: up to 200 full-res `QImage`s and 600 thumbnail `QImage`s (1024 px long side).
+- Full-res images are decoded at screen resolution using `QImageReader.setScaledSize()` (DCT subsampling for JPEG/HEIC — fast and memory-efficient).
+- Thumbnails are pre-scaled on background threads; `QPixmap` conversion happens on the main thread only when the cell is painted.
+- 8 background loader threads. Grid refresh is non-blocking; a 80 ms poll timer fills in cells as thumbnails arrive.
+- Stale background jobs (outside the current preload window) are cancelled via `Future.cancel()`.
+
+---
 
 ## Key architecture
 
 - `main.py` — entry point; captures stdout/stderr and Qt messages to the action log
 - `src/viewer_window.py` — main window; all keyboard handling, navigation, zoom, grid logic
 - `src/single_view.py` — single-image display widget with info overlay
-- `src/grid_view.py` — multi-image grid widget (2×2 … 5×5); custom paint, pre-scaled pixmaps
-- `src/image_cache.py` — two-level LRU cache (full-res + thumbnails); background `ThreadPoolExecutor` with stale-job cancellation and directional preloading
+- `src/grid_view.py` — multi-image grid widget; custom paint, pre-scaled pixmaps
+- `src/image_cache.py` — two-level LRU cache with background preloading and stale-job cancellation
 - `src/image_index.py` — scans year dirs, maintains sorted list, handles filtering and filename parsing
 - `src/file_manager.py` — rename, category assignment, caption editing, delete/trash, undo
 - `src/dialogs.py` — all dialogs: GoToDate, Filter, Caption, Setup, Categories, Rename, Help
 - `src/settings_manager.py` — JSON settings persistence (`settings.json` in project root)
 - `src/action_log.py` — append-only action log at `/tmp/HolmgaardImageViewer.log`
-
-## Filename encoding
-
-Images carry metadata in the filename stem:
-
-```
-<base> [<CATS>|"-"] [<caption>]
-```
-
-- `CATS` — one or more adjacent uppercase category letters, e.g. `R`, `RH`
-- `-` placeholder — caption present but no category
-- Examples: `20221208-125734-Pixel W`, `20221208-125734-Pixel W RH holiday trip`
-
-## Navigation & views
-
-- Single view (default) and grid views: 2×2, 3×3, 4×4, 5×5 (`-` / `+` / `Tab`)
-- Arrow keys, Space/Backspace, PageUp/Down, Home/End
-- Key-repeat acceleration: multiplier grows with hold duration, adapts to keyboard repeat rate
-- Directional cache preloading during acceleration; symmetric cancel window on reversal
-
-## Grid behaviour
-
-- Scrolls vertically only; right edge wraps to first column of next row
-- Non-blocking thumbnail loading; 80 ms poll timer fills blank cells
-- After category/caption edit, selection advances to next cell
-- Empty cells (beyond image count) are fully blank
-
-## Categories & captions
-
-- Multiple categories per image (additive toggle)
-- Caption optional; stored without category using `-` placeholder
-- Shift+category key → assign category and prompt for caption
-- `C` → edit caption only
-
-## Cache
-
-- Full-res: 200 images; thumbnails: 600 images (1024 px long side)
-- 8 background worker threads
-- `preload_around` (steady-state, no cancellation)
-- `preload_directional` (acceleration; cancels stale jobs outside 2× window)
 
 ## Settings (`settings.json`)
 
