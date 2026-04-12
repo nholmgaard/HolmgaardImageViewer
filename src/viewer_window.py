@@ -888,7 +888,13 @@ class ViewerWindow(QMainWindow):
         shift = mods == Qt.KeyboardModifier.ShiftModifier
         ctrl = mods == Qt.KeyboardModifier.ControlModifier
 
-        in_grid = self._stack.currentIndex() == _GRID
+        in_grid  = self._stack.currentIndex() == _GRID
+
+        # Any key that propagates out of VideoPlayer stops the video first,
+        # then falls through to be handled as normal single-view navigation.
+        if self._stack.currentIndex() == _VIDEO:
+            self._video_player.stop()
+            self._exit_video()
 
         # Strip NumPad modifier so numpad keys behave like their main-keyboard
         # equivalents.  We keep Shift/Ctrl/Alt distinctions intact.

@@ -70,12 +70,6 @@ class VideoPlayer(QWidget):
         self._time_lbl.setMinimumWidth(110)
         self._time_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        self._vol_lbl = QLabel("Vol 100%")
-        self._vol_lbl.setFont(QFont("monospace", 10))
-        self._vol_lbl.setStyleSheet("color:#888;")
-        self._vol_lbl.setMinimumWidth(72)
-        self._vol_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
         ctrl = QWidget()
         ctrl.setFixedHeight(_BAR_H)
         ctrl.setStyleSheet("background:#111;")
@@ -84,7 +78,6 @@ class VideoPlayer(QWidget):
         bar.setSpacing(10)
         bar.addWidget(self._seek, 1)
         bar.addWidget(self._time_lbl)
-        bar.addWidget(self._vol_lbl)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -112,8 +105,7 @@ class VideoPlayer(QWidget):
     # ── Qt events ─────────────────────────────────────────────────────────
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # type: ignore[override]
-        key  = event.key()
-        mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        key = event.key()
 
         if key == Qt.Key.Key_Escape:
             self.stop()
@@ -126,26 +118,8 @@ class VideoPlayer(QWidget):
             event.accept()
             return
 
-        if key == Qt.Key.Key_Left and not mods:
-            self._seek_by(-5_000)
-            event.accept()
-            return
-
-        if key == Qt.Key.Key_Right and not mods:
-            self._seek_by(5_000)
-            event.accept()
-            return
-
-        if key == Qt.Key.Key_Up and not mods:
-            self._change_volume(0.10)
-            event.accept()
-            return
-
-        if key == Qt.Key.Key_Down and not mods:
-            self._change_volume(-0.10)
-            event.accept()
-            return
-
+        # All other keys (including arrows) propagate to the parent so the
+        # viewer can stop the video and handle navigation normally.
         super().keyPressEvent(event)
 
     # ── internals ─────────────────────────────────────────────────────────
@@ -155,15 +129,6 @@ class VideoPlayer(QWidget):
             self._player.pause()
         else:
             self._player.play()
-
-    def _seek_by(self, delta_ms: int) -> None:
-        pos = max(0, min(self._player.duration(), self._player.position() + delta_ms))
-        self._player.setPosition(pos)
-
-    def _change_volume(self, delta: float) -> None:
-        vol = max(0.0, min(1.0, self._audio.volume() + delta))
-        self._audio.setVolume(vol)
-        self._vol_lbl.setText(f"Vol {round(vol * 100)}%")
 
     def _on_position(self, pos: int) -> None:
         if not self._seek.isSliderDown():
