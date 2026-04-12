@@ -1,5 +1,9 @@
 # HolmgaardImageViewer — Claude instructions
 
+## Session startup
+
+When invoked with no arguments in this directory, greet the user briefly, summarise the last few git commits to show what was recently done, and ask what to work on next. Do not wait for the user to say anything first.
+
 ## After every feature or fix
 
 Always `git commit` the changes when a feature or fix is complete. Do not wait for the user to ask.
