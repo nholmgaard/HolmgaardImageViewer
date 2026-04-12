@@ -30,9 +30,11 @@ Priority model
 
 Cancellation policy
     preload_urgent      — submits/upgrades visible cells to priority 0.
-    preload_directional — submits ahead-direction at priority 1; cancels
-                          everything outside the current submit window so
-                          stale work is not in the queue when scrolling stops.
+    preload_directional — submits ahead-direction at priority 1 (mult==1) or
+                          stride positions at priority 0 (mult>1); cancels
+                          everything outside the current submit window AND all
+                          previously queued items on acceleration change so
+                          stale stride positions do not block the new stride.
     preload_around      — submits at priority 2; never cancels.
 """
 
@@ -196,7 +198,11 @@ class ImageCache:
         PAGE_STEP // 2 in the opposite direction.
 
         Cancel window: exactly the submit window — everything outside is
-        cancelled so stale work does not block the queue when scrolling stops.
+        cancelled.  Additionally, on every accelerated call (mult>1) ALL
+        previously queued items are evicted so stale stride positions from the
+        previous acceleration level do not occupy heap slots ahead of the new
+        ones.  On deceleration to mult==1, stale URGENT items are evicted and
+        the immediate next image is submitted at URGENT priority.
         """
         n = len(image_list)
         if not n or direction == 0:
@@ -219,17 +225,16 @@ class ImageCache:
 
         with self._lock:
             if multiplier > 1:
-                # Cancel every queued NEAR/FAR job — inter-stride filler images
-                # will never be viewed during acceleration and waste I/O bandwidth
-                # that should go to the positions we'll actually land on.
-                # (URGENT jobs — stride positions from the previous call — are kept.)
-                filler = [p for p, pri in list(self._pending.items())
-                          if pri > _PRI_URGENT]
-                for p in filler:
+                # Cancel ALL pending jobs — stale stride positions from the
+                # previous acceleration level (now at the wrong spacing) AND
+                # any NEAR/FAR filler both waste I/O bandwidth that should go
+                # to the positions we will actually land on.  In-flight results
+                # are discarded via the token-identity check in _bg_load.
+                for p in list(self._pending):
                     tok = self._tokens.pop(p, None)
                     if tok:
                         tok.set()
-                    self._pending.pop(p, None)
+                self._pending.clear()
 
                 # Submit stride positions at URGENT using the ACTUAL jump size.
                 # For single view (stride == multiplier), also slip pos±(M+1) right
@@ -251,8 +256,24 @@ class ImageCache:
                     first = False
                     stride_i += direction * actual_stride
             else:
-                # Steady-state (multiplier == 1): fill all positions in
-                # proximity order so single-step navigation is fully covered.
+                # Steady-state (multiplier == 1): cancel stale URGENT items left
+                # over from the previous acceleration burst.  Their heap sequence
+                # numbers are lower than anything we submit now, so they would
+                # be decoded before the image the user is actually navigating to.
+                stale = [p for p, pri in list(self._pending.items())
+                         if pri == _PRI_URGENT]
+                for p in stale:
+                    tok = self._tokens.pop(p, None)
+                    if tok:
+                        tok.set()
+                    self._pending.pop(p, None)
+                # Submit the immediate next image at URGENT so it is decoded
+                # ahead of all remaining preload work; fill the window at NEAR.
+                # (_submit ignores a lower-priority re-submission, so the NEAR
+                # loop below is a no-op for the path already enqueued at URGENT.)
+                urgent_i = pos + direction
+                if 0 <= urgent_i < n:
+                    self._submit(image_list[urgent_i], _PRI_URGENT)
                 for i in ordered:
                     if 0 <= i < n:
                         self._submit(image_list[i], _PRI_NEAR)
