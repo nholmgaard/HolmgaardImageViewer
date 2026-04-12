@@ -26,6 +26,10 @@ _DARK = "background:#1e1e1e;color:#e0e0e0;"
 _BTN = "QPushButton{background:#333;color:#e0e0e0;border:1px solid #555;padding:4px 12px;}" \
        "QPushButton:checked{background:#0078d4;border-color:#0078d4;}" \
        "QPushButton:hover{background:#444;}"
+# Exclude-category buttons: same resting style, dark-red when active.
+_BTN_EXCL = "QPushButton{background:#333;color:#e0e0e0;border:1px solid #555;padding:4px 12px;}" \
+            "QPushButton:checked{background:#7a1e1e;border-color:#c03030;}" \
+            "QPushButton:hover{background:#444;}"
 
 
 class GoToDateDialog(QDialog):
@@ -66,7 +70,8 @@ class FilterDialog(QDialog):
         categories: dict[str, str],
         current_category: Optional[str],
         current_pattern: Optional[str],
-        current_exclude: Optional[str] = None,
+        current_exclude_pat: Optional[str] = None,
+        current_exclude_cat: Optional[str] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -74,9 +79,8 @@ class FilterDialog(QDialog):
         self.setStyleSheet(_DARK)
         self.setMinimumWidth(360)
 
-        # ── category section ──────────────────────────────────────────────
-        cat_label = QLabel("Category:")
-        cat_row = QHBoxLayout()
+        # ── include-category row ──────────────────────────────────────────
+        inc_cat_row = QHBoxLayout()
         self._cat_group = QButtonGroup(self)
         self._cat_group.setExclusive(False)
 
@@ -86,7 +90,7 @@ class FilterDialog(QDialog):
         none_btn.setChecked(current_category is None)
         none_btn.setObjectName("")
         self._cat_group.addButton(none_btn)
-        cat_row.addWidget(none_btn)
+        inc_cat_row.addWidget(none_btn)
 
         for key, name in categories.items():
             btn = QPushButton(f"{key} – {name}")
@@ -95,10 +99,35 @@ class FilterDialog(QDialog):
             btn.setChecked(key == current_category)
             btn.setObjectName(key)
             self._cat_group.addButton(btn)
-            cat_row.addWidget(btn)
+            inc_cat_row.addWidget(btn)
 
-        # mutual exclusion: clicking one deselects others
-        self._cat_group.buttonClicked.connect(self._on_cat_clicked)
+        self._cat_group.buttonClicked.connect(self._on_inc_cat_clicked)
+
+        # ── exclude-category row ──────────────────────────────────────────
+        # Selecting an exclude category is mutually exclusive with selecting
+        # an include category — they clear each other.
+        exc_cat_row = QHBoxLayout()
+        self._exc_cat_group = QButtonGroup(self)
+        self._exc_cat_group.setExclusive(False)
+
+        none_excl_btn = QPushButton("None")
+        none_excl_btn.setCheckable(True)
+        none_excl_btn.setStyleSheet(_BTN_EXCL)
+        none_excl_btn.setChecked(current_exclude_cat is None)
+        none_excl_btn.setObjectName("")
+        self._exc_cat_group.addButton(none_excl_btn)
+        exc_cat_row.addWidget(none_excl_btn)
+
+        for key, name in categories.items():
+            btn = QPushButton(f"{key} – {name}")
+            btn.setCheckable(True)
+            btn.setStyleSheet(_BTN_EXCL)
+            btn.setChecked(key == current_exclude_cat)
+            btn.setObjectName(key)
+            self._exc_cat_group.addButton(btn)
+            exc_cat_row.addWidget(btn)
+
+        self._exc_cat_group.buttonClicked.connect(self._on_exc_cat_clicked)
 
         # ── include pattern ───────────────────────────────────────────────
         self._pattern_edit = QLineEdit(current_pattern or "")
@@ -106,7 +135,7 @@ class FilterDialog(QDialog):
         self._pattern_edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:4px;")
 
         # ── exclude pattern ───────────────────────────────────────────────
-        self._exclude_edit = QLineEdit(current_exclude or "")
+        self._exclude_edit = QLineEdit(current_exclude_pat or "")
         self._exclude_edit.setPlaceholderText("Filename does not contain…")
         self._exclude_edit.setStyleSheet(
             "background:#2d2d2d;color:#e0a0a0;padding:4px;"
@@ -122,8 +151,10 @@ class FilterDialog(QDialog):
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(cat_label)
-        layout.addLayout(cat_row)
+        layout.addWidget(QLabel("Include category:"))
+        layout.addLayout(inc_cat_row)
+        layout.addWidget(QLabel("Exclude category:"))
+        layout.addLayout(exc_cat_row)
         layout.addWidget(QLabel("Include pattern:"))
         layout.addWidget(self._pattern_edit)
         layout.addWidget(QLabel("Exclude pattern:"))
@@ -131,14 +162,34 @@ class FilterDialog(QDialog):
         layout.addWidget(clear_btn)
         layout.addWidget(buttons)
 
-    def _on_cat_clicked(self, clicked: QPushButton) -> None:
+    def _on_inc_cat_clicked(self, clicked: QPushButton) -> None:
+        """Enforce single-selection within include row; clear exclude row if a
+        real category is chosen."""
         for btn in self._cat_group.buttons():
             if btn is not clicked:
                 btn.setChecked(False)
         clicked.setChecked(True)
+        # Including a specific category clears any exclude-category selection.
+        if clicked.objectName():
+            for btn in self._exc_cat_group.buttons():
+                btn.setChecked(btn.objectName() == "")
+
+    def _on_exc_cat_clicked(self, clicked: QPushButton) -> None:
+        """Enforce single-selection within exclude row; clear include row if a
+        real category is chosen."""
+        for btn in self._exc_cat_group.buttons():
+            if btn is not clicked:
+                btn.setChecked(False)
+        clicked.setChecked(True)
+        # Excluding a specific category clears any include-category selection.
+        if clicked.objectName():
+            for btn in self._cat_group.buttons():
+                btn.setChecked(btn.objectName() == "")
 
     def _clear(self) -> None:
         for btn in self._cat_group.buttons():
+            btn.setChecked(btn.objectName() == "")
+        for btn in self._exc_cat_group.buttons():
             btn.setChecked(btn.objectName() == "")
         self._pattern_edit.clear()
         self._exclude_edit.clear()
@@ -146,6 +197,13 @@ class FilterDialog(QDialog):
     @property
     def selected_category(self) -> Optional[str]:
         for btn in self._cat_group.buttons():
+            if btn.isChecked() and btn.objectName():
+                return btn.objectName()
+        return None
+
+    @property
+    def excluded_category(self) -> Optional[str]:
+        for btn in self._exc_cat_group.buttons():
             if btn.isChecked() and btn.objectName():
                 return btn.objectName()
         return None

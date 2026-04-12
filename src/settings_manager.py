@@ -21,6 +21,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "filter_category": None,
     "filter_pattern": None,
     "filter_exclude_pattern": None,
+    "filter_exclude_category": None,
 }
 
 
@@ -104,6 +105,14 @@ class SettingsManager:
     @filter_exclude_pattern.setter
     def filter_exclude_pattern(self, value: Optional[str]) -> None:
         self._data["filter_exclude_pattern"] = value
+
+    @property
+    def filter_exclude_category(self) -> Optional[str]:
+        return self._data.get("filter_exclude_category")
+
+    @filter_exclude_category.setter
+    def filter_exclude_category(self, value: Optional[str]) -> None:
+        self._data["filter_exclude_category"] = value
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
