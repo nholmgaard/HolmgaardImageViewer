@@ -13,24 +13,34 @@ Level 2 — grid thumbnails
 
 Both levels are populated by the same background loader.
 
-Cancellation policy
-    Every submitted Future is tracked.  When the preload window moves we
-    cancel queued (not-yet-started) futures that fall outside the window.
-    The cancel window is intentionally generous — at least 2× the submit
-    window — so that images loaded during a fast forward run stay queued
-    for the inevitable reversal, rather than being cancelled and re-loaded
-    from scratch.
+Priority model
+    _PRI_URGENT (0) — currently visible grid cells.  Always submitted first
+                      and processed before any other queued item.
+    _PRI_NEAR   (1) — directional preload (active scrolling).
+    _PRI_FAR    (2) — steady-state background preload (preload_around).
 
-    preload_around   — never cancels; just adds missing items.  Steady-state.
-    preload_directional — cancels only what is clearly stale (outside a 2×
-                          symmetric window around the current position).
+    Every pending path has exactly one cancel token (threading.Event).
+    Setting the token is an O(1) logical cancellation.  Workers skip items
+    whose token is set when they dequeue them (no in-flight interruption is
+    possible, but in-flight results are discarded if superseded).
+
+    Re-prioritisation: if a path is already pending at a lower priority,
+    _submit() cancels the old job and enqueues a new one at the higher
+    priority so it is picked up sooner.
+
+Cancellation policy
+    preload_urgent      — submits/upgrades visible cells to priority 0.
+    preload_directional — submits ahead-direction at priority 1; cancels
+                          everything outside the current submit window so
+                          stale work is not in the queue when scrolling stops.
+    preload_around      — submits at priority 2; never cancels.
 """
 
 from __future__ import annotations
 
+import heapq
 import threading
 from collections import OrderedDict
-from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
@@ -42,6 +52,60 @@ PAGE_STEP = 10
 
 # Grid thumbnails: largest dimension in pixels.
 THUMB_LONG_SIDE = 1024
+
+# Job priorities — lower number = higher priority.
+_PRI_URGENT = 0
+_PRI_NEAR   = 1
+_PRI_FAR    = 2
+
+
+class _PriorityPool:
+    """Fixed-size thread pool backed by a binary min-heap.
+
+    Workers pick the lowest-priority (most urgent) item first.  Items at
+    equal priority are processed FIFO (submission order).
+
+    Logical cancellation: each item carries a threading.Event cancel token.
+    Workers skip items whose token is already set when they dequeue them.
+    """
+
+    def __init__(self, max_workers: int) -> None:
+        self._heap:    list  = []
+        self._seq:     int   = 0
+        self._cond            = threading.Condition(threading.Lock())
+        self._stopped: bool  = False
+        self._threads = [
+            threading.Thread(target=self._worker, daemon=True,
+                             name=f"img-load-{i}")
+            for i in range(max_workers)
+        ]
+        for t in self._threads:
+            t.start()
+
+    def submit(self, priority: int, cancel: threading.Event,
+               fn, *args) -> None:
+        """Enqueue *fn(*args)* at *priority*; skip if *cancel* is set."""
+        with self._cond:
+            heapq.heappush(self._heap,
+                           (priority, self._seq, fn, args, cancel))
+            self._seq += 1
+            self._cond.notify()
+
+    def shutdown(self) -> None:
+        with self._cond:
+            self._stopped = True
+            self._cond.notify_all()
+
+    def _worker(self) -> None:
+        while True:
+            with self._cond:
+                while not self._heap and not self._stopped:
+                    self._cond.wait()
+                if self._stopped and not self._heap:
+                    return
+                _pri, _seq, fn, args, cancel = heapq.heappop(self._heap)
+            if not cancel.is_set():
+                fn(*args)
 
 
 class ImageCache:
@@ -56,15 +120,30 @@ class ImageCache:
 
         self._cache:       OrderedDict[Path, QImage] = OrderedDict()
         self._thumb_cache: OrderedDict[Path, QImage] = OrderedDict()
-        self._pending:     set[Path]                 = set()
-        self._futures:     dict[Path, Future]        = {}
+        # path → current pending priority (absent = not pending)
+        self._pending:     dict[Path, int]             = {}
+        # path → cancel token for the most recently submitted job
+        self._tokens:      dict[Path, threading.Event] = {}
         self._lock = threading.Lock()
-        self._pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="img-load")
+        self._pool = _PriorityPool(max_workers=8)
 
         # Detect screen resolution once on the main thread.
         self._screen_max: tuple[int, int] = _detect_screen_max()
 
     # ── public API ────────────────────────────────────────────────────────────
+
+    def preload_urgent(self, paths: list[Path]) -> None:
+        """Submit *paths* at the highest priority (currently visible cells).
+
+        If a path is already pending at a lower priority, its old job is
+        cancelled and a fresh priority-0 job is enqueued so workers pick it
+        up before anything else in the queue.
+        """
+        with self._lock:
+            for path in paths:
+                if path in self._thumb_cache:
+                    continue  # already have the thumbnail — nothing to do
+                self._submit(path, _PRI_URGENT)
 
     def preload_around(self, pos: int, image_list: list[Path],
                        ahead: Optional[int] = None,
@@ -100,25 +179,24 @@ class ImageCache:
             for i in hot + window:
                 if 0 <= i < n and i not in seen:
                     seen.add(i)
-                    self._submit(image_list[i])
+                    self._submit(image_list[i], _PRI_FAR)
 
     def preload_directional(self, pos: int, image_list: list[Path],
                             direction: int, multiplier: int) -> None:
         """Aggressive directional preload for held-key acceleration.
 
         Submit window: multiplier × PAGE_STEP in the direction of travel,
-        PAGE_STEP in the opposite direction.
+        PAGE_STEP // 2 in the opposite direction.
 
-        Cancel window: 2 × multiplier × PAGE_STEP on BOTH sides — wide enough
-        that images loaded during a forward run are still cached when the user
-        reverses direction, but stale jobs from much earlier are freed.
+        Cancel window: exactly the submit window — everything outside is
+        cancelled so stale work does not block the queue when scrolling stops.
         """
         n = len(image_list)
         if not n or direction == 0:
             return
 
-        look  = multiplier * PAGE_STEP          # submit reach in travel dir
-        slack = max(PAGE_STEP, look)            # submit reach in reverse dir
+        look  = multiplier * PAGE_STEP
+        slack = max(PAGE_STEP // 2, look // 4)   # small reverse buffer
 
         if direction > 0:
             submit_lo = max(0, pos - slack)
@@ -131,17 +209,12 @@ class ImageCache:
             ordered = list(range(pos - 1, submit_lo - 1, -1)) \
                     + list(range(submit_hi, pos, -1))
 
-        # Cancel window is 2× look on each side — generous to preserve
-        # images that may be needed on reversal.
-        cancel_margin = max(look * 2, PAGE_STEP * 4)
-        cancel_lo = max(0, pos - cancel_margin)
-        cancel_hi = min(n - 1, pos + cancel_margin)
-
         with self._lock:
-            self._cancel_outside(cancel_lo, cancel_hi, image_list)
+            # Cancel everything outside the submit window immediately.
+            self._cancel_outside(submit_lo, submit_hi, image_list)
             for i in ordered:
                 if 0 <= i < n:
-                    self._submit(image_list[i])
+                    self._submit(image_list[i], _PRI_NEAR)
 
     def get(self, path: Path) -> Optional[QImage]:
         with self._lock:
@@ -180,10 +253,10 @@ class ImageCache:
         with self._lock:
             self._cache.pop(path, None)
             self._thumb_cache.pop(path, None)
-            fut = self._futures.pop(path, None)
-            if fut is not None:
-                fut.cancel()
-            self._pending.discard(path)
+            tok = self._tokens.pop(path, None)
+            if tok:
+                tok.set()
+            self._pending.pop(path, None)
 
     def rename(self, old_path: Path, new_path: Path) -> None:
         with self._lock:
@@ -195,45 +268,59 @@ class ImageCache:
                 thumb = self._thumb_cache.pop(old_path)
                 self._thumb_cache[new_path] = thumb
                 self._thumb_cache.move_to_end(new_path)
-            if old_path in self._futures:
-                self._futures[new_path] = self._futures.pop(old_path)
+            if old_path in self._tokens:
+                self._tokens[new_path] = self._tokens.pop(old_path)
             if old_path in self._pending:
-                self._pending.discard(old_path)
-                self._pending.add(new_path)
+                self._pending[new_path] = self._pending.pop(old_path)
 
     def shutdown(self) -> None:
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        self._pool.shutdown()
 
     # ── internals ─────────────────────────────────────────────────────────────
 
-    def _submit(self, path: Path) -> None:
-        """Submit *path* for background loading if not already cached/pending."""
-        if path in self._cache or path in self._pending:
+    def _submit(self, path: Path, priority: int) -> None:
+        """Enqueue *path* at *priority*.  Re-enqueues at higher priority if needed.
+
+        Caller must hold self._lock.
+        """
+        if path in self._thumb_cache:
             return
-        self._pending.add(path)
-        fut = self._pool.submit(self._bg_load, path)
-        self._futures[path] = fut
+        current = self._pending.get(path, 999)
+        if priority >= current:
+            return  # already pending at same or better priority
+        # Cancel existing lower-priority job and submit a fresh one.
+        old = self._tokens.get(path)
+        if old:
+            old.set()
+        cancel = threading.Event()
+        self._pending[path] = priority
+        self._tokens[path]  = cancel
+        self._pool.submit(priority, cancel, self._bg_load, path, cancel)
 
     def _cancel_outside(self, lo: int, hi: int, image_list: list[Path]) -> None:
-        """Cancel queued futures for images outside the index range [lo, hi].
+        """Logically cancel all pending jobs for paths outside [lo, hi].
 
-        Only cancels futures that have not started yet.
+        Only marks tokens — does not wait for in-flight jobs.  In-flight
+        jobs will see the token mismatch in _bg_load and discard their result.
         """
         keep = {image_list[i] for i in range(lo, hi + 1)
                 if 0 <= i < len(image_list)}
         stale = [p for p in list(self._pending) if p not in keep]
         for path in stale:
-            fut = self._futures.pop(path, None)
-            if fut is not None and fut.cancel():
-                self._pending.discard(path)
-            # If already running: leave _pending; _bg_load will clean it up.
+            tok = self._tokens.pop(path, None)
+            if tok:
+                tok.set()
+            self._pending.pop(path, None)
 
-    def _bg_load(self, path: Path) -> None:
+    def _bg_load(self, path: Path, cancel: threading.Event) -> None:
         img   = _load_at_screen_res(path, self._screen_max)
-        thumb = _make_thumb(img)        # QImage.scaled() is thread-safe
+        thumb = _make_thumb(img)
         with self._lock:
-            self._pending.discard(path)
-            self._futures.pop(path, None)
+            # Discard result if a newer higher-priority job superseded us.
+            if self._tokens.get(path) is not cancel:
+                return
+            self._pending.pop(path, None)
+            self._tokens.pop(path, None)
             self._put(path, img, thumb)
 
     def _put(self, path: Path, img: QImage, thumb: QImage) -> None:

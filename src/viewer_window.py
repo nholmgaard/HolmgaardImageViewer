@@ -181,10 +181,12 @@ class ViewerWindow(QMainWindow):
         n   = len(self.index.display)
         cc  = self._grid.cell_count
         any_missing = False
+        visible_paths: list = []
         for slot in range(cc):
             di = self._grid_offset + slot
             if di < n:
                 path = self.index[di]
+                visible_paths.append(path)
                 # Non-blocking: use cached thumbnail if available; show
                 # placeholder otherwise and let the background loader fill it in.
                 img = self.cache.get_thumb(path)
@@ -195,7 +197,8 @@ class ViewerWindow(QMainWindow):
                 self._grid.set_slot(slot, None, None)
         sel = max(0, min(cc - 1, self._pos - self._grid_offset))
         self._grid.set_selection(sel)
-        # Preload enough to cover the visible cells plus look-ahead
+        # Urgently load whatever is currently on screen, then fill the look-ahead.
+        self.cache.preload_urgent(visible_paths)
         ahead = max(self.cache.preload_ahead, cc * 2)
         self.cache.preload_around(self._pos, self.index.display,
                                   ahead=ahead, behind=max(self.cache.preload_behind, cc))
@@ -255,6 +258,11 @@ class ViewerWindow(QMainWindow):
 
         sel = max(0, min(cc - 1, self._pos - self._grid_offset))
         self._grid.set_selection(sel)
+
+        # Urgently prioritise the revealed row so it loads before look-ahead.
+        urgent = [path for _img, path in new_items if path is not None]
+        if urgent:
+            self.cache.preload_urgent(urgent)
 
         # ── directional preload with grid-size-aware depth ────────────────
         # Base multiplier covers 2 full grid pages; grows by 1 per 10 rows
