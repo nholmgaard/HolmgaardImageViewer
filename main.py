@@ -2,6 +2,7 @@
 """HolmgaardImageViewer — entry point."""
 
 import sys
+import termios
 import traceback
 from pathlib import Path
 
@@ -80,6 +81,15 @@ def main() -> None:
         sys.__excepthook__(exc_type, exc_value, exc_tb)
     sys.excepthook = _excepthook
 
+    # Save terminal state so Qt/GStreamer can't leave it broken on exit.
+    _term_fd: int | None = None
+    _term_state = None
+    try:
+        _term_fd = sys.stdin.fileno()
+        _term_state = termios.tcgetattr(_term_fd)
+    except Exception:
+        pass
+
     app = QApplication(sys.argv)
     app.setApplicationName("HolmgaardImageViewer")
     app.setOrganizationName("Holmgaard")
@@ -88,7 +98,15 @@ def main() -> None:
     window = ViewerWindow(settings)
     window.showFullScreen()
 
-    sys.exit(app.exec())
+    exit_code = app.exec()
+
+    if _term_fd is not None and _term_state is not None:
+        try:
+            termios.tcsetattr(_term_fd, termios.TCSADRAIN, _term_state)
+        except Exception:
+            pass
+
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":
