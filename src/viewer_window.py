@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import time
 from pathlib import Path
 from typing import Optional
@@ -699,9 +700,11 @@ class ViewerWindow(QMainWindow):
         # Strip NumPad modifier so numpad keys behave like their main-keyboard
         # equivalents.  We keep Shift/Ctrl/Alt distinctions intact.
         mods_no_kp = mods & ~Qt.KeyboardModifier.KeypadModifier
-        no_mod  = mods_no_kp == Qt.KeyboardModifier.NoModifier
-        shift   = mods_no_kp == Qt.KeyboardModifier.ShiftModifier
-        ctrl    = mods_no_kp == Qt.KeyboardModifier.ControlModifier
+        no_mod     = mods_no_kp == Qt.KeyboardModifier.NoModifier
+        shift      = mods_no_kp == Qt.KeyboardModifier.ShiftModifier
+        ctrl       = mods_no_kp == Qt.KeyboardModifier.ControlModifier
+        ctrl_shift = mods_no_kp == (Qt.KeyboardModifier.ControlModifier |
+                                    Qt.KeyboardModifier.ShiftModifier)
 
         # Help — ? is Shift+/ on most keyboards; handle regardless of modifier
         if key in (Qt.Key.Key_Question, Qt.Key.Key_Slash) and not ctrl:
@@ -854,6 +857,11 @@ class ViewerWindow(QMainWindow):
                 self._copy_to_clipboard()
                 return
 
+        if ctrl_shift:
+            if key == Qt.Key.Key_C:
+                self._copy_filtered_to_subdir()
+                return
+
         super().keyPressEvent(event)
 
     # ── clipboard ────────────────────────────────────────────────────────────
@@ -881,6 +889,47 @@ class ViewerWindow(QMainWindow):
         clipboard.setPixmap(QPixmap.fromImage(img))
         action_log.log("CLIPBOARD", f"image  {path.name}")
         self._status_flash(f"Copied {path.name} to clipboard")
+
+    def _copy_filtered_to_subdir(self) -> None:
+        """Ctrl+Shift+C: copy all displayed images to a subdirectory of the image root."""
+        if not self.index.display:
+            return
+
+        cat = self.settings.filter_category
+        pat = self.settings.filter_pattern
+
+        parts: list[str] = []
+        if cat:
+            name = self.settings.categories.get(cat, cat)
+            parts.append(f"{cat} {name}")
+        if pat:
+            parts.append(pat)
+
+        if not parts:
+            self._status_flash("No filter active — set a filter first (F)")
+            return
+
+        dest_name = " ".join(parts)
+        dest_dir  = Path(self.settings.image_root) / dest_name
+        dest_dir.mkdir(exist_ok=True)
+
+        images = list(self.index.display)
+        self._status_flash(f"Copying {len(images)} images to {dest_name}/…")
+        QApplication.processEvents()   # let the flash render before blocking
+
+        copied = skipped = 0
+        for src in images:
+            dst = dest_dir / src.name
+            if not dst.exists():
+                shutil.copy2(src, dst)
+                copied += 1
+            else:
+                skipped += 1
+
+        action_log.log("COPY_FILTERED",
+                       f"→ {dest_dir}  copied={copied} skipped={skipped}")
+        note = f"  ({skipped} already present)" if skipped else ""
+        self._status_flash(f"Copied {copied} of {len(images)} images to {dest_name}/{note}")
 
     # ── mouse ─────────────────────────────────────────────────────────────────
 

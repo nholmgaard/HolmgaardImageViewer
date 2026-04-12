@@ -391,6 +391,7 @@ DELETION
 EDITING
   F2                Rename file (timestamp prepended if missing)
   Ctrl+C            Copy image to clipboard; copy filenames if grid marks active
+  Ctrl+Shift+C      Copy all filtered images to a subdir of the image root
   Ctrl+Z            Undo last rename
   Ctrl+G            Go to date…
   F                 Filter by category or filename pattern
