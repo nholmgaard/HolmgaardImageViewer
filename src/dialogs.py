@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QDate, Qt
+from .image_index import VIDEO_FILTER_KEY
+
 from PySide6.QtWidgets import (
     QDateEdit,
     QDialog,
@@ -103,6 +105,14 @@ class FilterDialog(QDialog):
             self._inc_btns.append(btn)
             inc_cat_row.addWidget(btn)
 
+        vid_inc = QPushButton("▶ Video")
+        vid_inc.setCheckable(True)
+        vid_inc.setStyleSheet(_BTN)
+        vid_inc.setChecked(VIDEO_FILTER_KEY in current_categories)
+        vid_inc.setObjectName(VIDEO_FILTER_KEY)
+        self._inc_btns.append(vid_inc)
+        inc_cat_row.addWidget(vid_inc)
+
         # ── exclude-category row ──────────────────────────────────────────
         self._exc_btns: list[QPushButton] = []
         exc_cat_row = QHBoxLayout()
@@ -125,6 +135,14 @@ class FilterDialog(QDialog):
             btn.setObjectName(key)
             self._exc_btns.append(btn)
             exc_cat_row.addWidget(btn)
+
+        vid_exc = QPushButton("▶ Video")
+        vid_exc.setCheckable(True)
+        vid_exc.setStyleSheet(_BTN_EXCL)
+        vid_exc.setChecked(VIDEO_FILTER_KEY in current_exclude_cats)
+        vid_exc.setObjectName(VIDEO_FILTER_KEY)
+        self._exc_btns.append(vid_exc)
+        exc_cat_row.addWidget(vid_exc)
 
         # ── cross-row exclusivity: checking a category unchecks its peer ────
         inc_by_key = {btn.objectName(): btn for btn in self._inc_btns}

@@ -20,6 +20,11 @@ def is_video(path: Path) -> bool:
     return path.suffix.lower() in VIDEO_EXTENSIONS
 
 
+# Sentinel used in filter_categories / filter_exclude_categories to mean "video files".
+# User-defined category keys are always single uppercase letters, so this never collides.
+VIDEO_FILTER_KEY = "_video"
+
+
 class ImageIndex:
     """Manages the full, sorted list of images and a filtered view over it."""
 
