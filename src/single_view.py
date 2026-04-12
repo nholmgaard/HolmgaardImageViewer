@@ -10,9 +10,6 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 
-_PATH_BAR_H = 20   # always-visible directory path bar at the very bottom
-
-
 class SingleView(QWidget):
     """Renders one image scaled to fill the widget, with an overlay at the bottom."""
 
@@ -81,36 +78,34 @@ class SingleView(QWidget):
         if self._show_overlay and self._overlay_text:
             self._draw_overlay(painter, w, h)
 
-        self._draw_path_bar(painter, w, h)
-
         painter.end()
 
     def _draw_overlay(self, painter: QPainter, w: int, h: int) -> None:
         oh = self.OVERLAY_HEIGHT
-        oy = h - _PATH_BAR_H - oh
+        oy = h - oh
         # Semi-transparent dark bar
         painter.fillRect(0, oy, w, oh, QColor(0, 0, 0, 180))
-        painter.setPen(QColor(230, 230, 230))
         painter.setFont(QFont("monospace", 12))
+
+        # Left: filename / position / categories
+        painter.setPen(QColor(230, 230, 230))
         painter.drawText(
             QRect(12, oy, w - 24, oh),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
             self._overlay_text,
         )
 
-    def _draw_path_bar(self, painter: QPainter, w: int, h: int) -> None:
-        if not self._path_text:
-            return
-        oy = h - _PATH_BAR_H
-        painter.fillRect(0, oy, w, _PATH_BAR_H, QColor(0, 0, 0, 180))
-        painter.setPen(QColor(160, 160, 160))
-        painter.setFont(QFont("monospace", 10))
-        fm = painter.fontMetrics()
-        text = fm.elidedText(
-            self._path_text, Qt.TextElideMode.ElideLeft, w - 16
-        )
-        painter.drawText(
-            QRect(8, oy, w - 16, _PATH_BAR_H),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-            text,
-        )
+        # Right: parent directory, elided from the left if too long
+        if self._path_text:
+            fm = painter.fontMetrics()
+            # Reserve space so it doesn't collide with left text
+            max_w = w // 2
+            text = fm.elidedText(
+                self._path_text, Qt.TextElideMode.ElideLeft, max_w - 8
+            )
+            painter.setPen(QColor(160, 160, 160))
+            painter.drawText(
+                QRect(w // 2, oy, w // 2 - 12, oh),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                text,
+            )
