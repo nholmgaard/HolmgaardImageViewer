@@ -41,6 +41,7 @@ Cancellation policy
 from __future__ import annotations
 
 import heapq
+import queue
 import subprocess
 import threading
 from collections import OrderedDict
@@ -123,6 +124,7 @@ class ImageCache:
     def __init__(self) -> None:
         self.preload_ahead  = PAGE_STEP
         self.preload_behind = PAGE_STEP
+        self.error_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
 
         self._cache:       OrderedDict[Path, QImage] = OrderedDict()
         self._thumb_cache: OrderedDict[Path, QImage] = OrderedDict()
@@ -305,7 +307,7 @@ class ImageCache:
         img = self.get(path)
         if img is not None:
             return img
-        img   = _load_at_screen_res(path, self._screen_max)
+        img   = _load_at_screen_res(path, self._screen_max, self.error_queue)
         thumb = _make_thumb(img)
         with self._lock:
             self._put(path, img, thumb)
@@ -382,7 +384,7 @@ class ImageCache:
             self._pending.pop(path, None)
 
     def _bg_load(self, path: Path, cancel: threading.Event) -> None:
-        img   = _load_at_screen_res(path, self._screen_max)
+        img   = _load_at_screen_res(path, self._screen_max, self.error_queue)
         thumb = _make_thumb(img)
         with self._lock:
             # Discard result if a newer higher-priority job superseded us.
@@ -419,10 +421,11 @@ def _detect_screen_max() -> tuple[int, int]:
     return (1920, 1200)
 
 
-def _load_at_screen_res(path: Path, screen_max: tuple[int, int]) -> QImage:
+def _load_at_screen_res(path: Path, screen_max: tuple[int, int],
+                         error_queue: Optional[queue.SimpleQueue] = None) -> QImage:
     """Decode image (or video thumbnail), scaling down to screen resolution."""
     if path.suffix.lower() in VIDEO_EXTENSIONS:
-        thumb = _ensure_video_thumb(path)
+        thumb = _ensure_video_thumb(path, error_queue)
         return _load_at_screen_res(thumb, screen_max) if thumb else _blank_image()
 
     reader = QImageReader(str(path))
@@ -446,7 +449,8 @@ def _blank_image() -> QImage:
     return img
 
 
-def _ensure_video_thumb(path: Path) -> Optional[Path]:
+def _ensure_video_thumb(path: Path,
+                         error_queue: Optional[queue.SimpleQueue] = None) -> Optional[Path]:
     """Return a still-image thumbnail path for *path*, generating it if needed.
 
     Looks for an existing file named ``<video_filename>.<img_ext>`` in the
@@ -460,6 +464,7 @@ def _ensure_video_thumb(path: Path) -> Optional[Path]:
             return candidate
 
     thumb = path.parent / (path.name + ".jpg")
+    msg: Optional[str] = None
     try:
         result = subprocess.run(
             ["ffmpeg", "-y", "-i", str(path),
@@ -469,13 +474,18 @@ def _ensure_video_thumb(path: Path) -> Optional[Path]:
         if result.returncode == 0 and thumb.exists():
             return thumb
         stderr = result.stderr.decode(errors="replace").strip()
+        msg = f"ffmpeg failed (rc={result.returncode}): {path.name}"
         action_log.log("FFMPEG_ERROR",
                        f"rc={result.returncode}  {path.name}"
                        + (f"  {stderr[-200:]}" if stderr else ""))
     except OSError as exc:
+        msg = f"ffmpeg not found: {exc}"
         action_log.log("FFMPEG_ERROR", f"not found or not executable: {exc}")
     except subprocess.TimeoutExpired:
+        msg = f"ffmpeg timed out: {path.name}"
         action_log.log("FFMPEG_ERROR", f"timeout  {path.name}")
+    if msg and error_queue is not None:
+        error_queue.put(msg)
     return None
 
 

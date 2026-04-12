@@ -97,6 +97,12 @@ class ViewerWindow(QMainWindow):
         self._autosave.timeout.connect(self._save_position)
         self._autosave.start()
 
+        # Drain cache error queue (e.g. ffmpeg failures) and flash them onscreen
+        self._error_drain = QTimer(self)
+        self._error_drain.setInterval(250)
+        self._error_drain.timeout.connect(self._drain_cache_errors)
+        self._error_drain.start()
+
     # ── startup ───────────────────────────────────────────────────────────────
 
     def _initial_setup(self) -> None:
@@ -1185,6 +1191,14 @@ class ViewerWindow(QMainWindow):
         event.accept()
 
     # ── helpers ───────────────────────────────────────────────────────────────
+
+    def _drain_cache_errors(self) -> None:
+        try:
+            while True:
+                msg = self.cache.error_queue.get_nowait()
+                self._status_flash(msg)
+        except Exception:
+            pass
 
     def _status_flash(self, message: str) -> None:
         prev = self._single._overlay_text
