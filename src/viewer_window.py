@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
 import time
 from pathlib import Path
 from typing import Optional
@@ -28,10 +27,12 @@ from .image_cache import ImageCache, PAGE_STEP
 from .image_index import ImageIndex, VIDEO_FILTER_KEY, format_filename, is_video, parse_filename
 from .settings_manager import SettingsManager
 from .single_view import SingleView
+from .video_player import VideoPlayer
 
 # ── view indices in QStackedWidget ────────────────────────────────────────────
 _SINGLE = 0
-_GRID = 1
+_GRID   = 1
+_VIDEO  = 2
 
 # Zoom levels: (cols, rows). Index 0 = single view (handled separately).
 ZOOM_LEVELS: list[tuple[int, int]] = [(2, 2), (3, 3), (4, 4), (5, 5)]
@@ -78,9 +79,13 @@ class ViewerWindow(QMainWindow):
 
         self._grid = GridView(cols=2, rows=2)
 
+        self._video_player = VideoPlayer()
+        self._video_player.exit_requested.connect(self._exit_video)
+
         self._stack = QStackedWidget()
-        self._stack.addWidget(self._single)   # _SINGLE = 0
-        self._stack.addWidget(self._grid)     # _GRID   = 1
+        self._stack.addWidget(self._single)        # _SINGLE = 0
+        self._stack.addWidget(self._grid)          # _GRID   = 1
+        self._stack.addWidget(self._video_player)  # _VIDEO  = 2
         self.setCentralWidget(self._stack)
 
         self._grid.selection_confirmed.connect(self._on_grid_confirmed)
@@ -402,6 +407,16 @@ class ViewerWindow(QMainWindow):
     def _exit_grid(self) -> None:
         self._stack.setCurrentIndex(_SINGLE)
         self._show_current()
+
+    def _enter_video(self, path: Path) -> None:
+        self._stack.setCurrentIndex(_VIDEO)
+        self._video_player.setFocus()
+        self._video_player.play(path)
+        action_log.log("VIDEO_PLAY", str(path))
+
+    def _exit_video(self) -> None:
+        self._stack.setCurrentIndex(_SINGLE)
+        self.setFocus()
 
     # ── grid position helper ──────────────────────────────────────────────────
 
@@ -989,7 +1004,7 @@ class ViewerWindow(QMainWindow):
                 return
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 if self.index.display and is_video(self.index[self._pos]):
-                    subprocess.Popen(["xdg-open", str(self.index[self._pos])])
+                    self._enter_video(self.index[self._pos])
                 return
             if key == Qt.Key.Key_Delete:
                 self._delete_current(permanent=False)
