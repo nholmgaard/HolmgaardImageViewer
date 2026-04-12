@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, QRect
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QWidget
 
 
@@ -23,6 +24,7 @@ class SingleView(QWidget):
         self._show_overlay = True
         self._error_text = ""
         self._path_text = ""
+        self._is_video = False
 
     # ── public API ────────────────────────────────────────────────────────────
 
@@ -46,6 +48,10 @@ class SingleView(QWidget):
 
     def set_path(self, path: Optional[Path]) -> None:
         self._path_text = str(path.parent) if path else ""
+        self.update()
+
+    def set_video(self, is_video: bool) -> None:
+        self._is_video = is_video
         self.update()
 
     # ── painting ──────────────────────────────────────────────────────────────
@@ -74,6 +80,9 @@ class SingleView(QWidget):
                 Qt.AlignmentFlag.AlignCenter,
                 self._error_text,
             )
+
+        if self._is_video and self._pixmap and not self._pixmap.isNull():
+            self._draw_play_button(painter, w, h)
 
         if self._show_overlay and self._overlay_text:
             self._draw_overlay(painter, w, h)
@@ -109,3 +118,28 @@ class SingleView(QWidget):
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                 text,
             )
+
+    def _draw_play_button(self, painter: QPainter, w: int, h: int) -> None:
+        """Draw a semi-transparent play button in the centre of the widget."""
+        oh = self.OVERLAY_HEIGHT
+        # Centre of the image area (above the overlay bar)
+        cx = w / 2
+        cy = (h - oh) / 2
+        r = min(w, h - oh) * 0.07  # radius ~7% of the shorter dimension
+
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # Dark circle
+        painter.setBrush(QColor(0, 0, 0, 160))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(QPointF(cx, cy), r, r)
+
+        # White play triangle
+        tr = r * 0.45
+        triangle = QPolygonF([
+            QPointF(cx - tr * 0.6, cy - tr),
+            QPointF(cx - tr * 0.6, cy + tr),
+            QPointF(cx + tr, cy),
+        ])
+        painter.setBrush(QColor(255, 255, 255, 220))
+        painter.drawPolygon(triangle)

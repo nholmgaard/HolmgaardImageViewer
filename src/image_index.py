@@ -11,6 +11,14 @@ IMAGE_EXTENSIONS = frozenset(
     {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif"}
 )
 
+VIDEO_EXTENSIONS = frozenset(
+    {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".flv", ".wmv", ".3gp", ".ts", ".mts"}
+)
+
+
+def is_video(path: Path) -> bool:
+    return path.suffix.lower() in VIDEO_EXTENSIONS
+
 
 class ImageIndex:
     """Manages the full, sorted list of images and a filtered view over it."""
@@ -79,7 +87,14 @@ class ImageIndex:
             key=lambda d: d.name.lower(),
         ):
             for f in sorted(year_dir.iterdir(), key=lambda p: p.name.lower()):
-                if f.suffix.lower() in IMAGE_EXTENSIONS:
+                ext = f.suffix.lower()
+                if ext in IMAGE_EXTENSIONS:
+                    # Skip auto-generated video thumbnails (e.g. foo.mp4.jpg)
+                    if Path(f.stem).suffix.lower() in VIDEO_EXTENSIONS:
+                        continue
+                    paths.append(f)
+                    dates.append(_extract_date(f))
+                elif ext in VIDEO_EXTENSIONS:
                     paths.append(f)
                     dates.append(_extract_date(f))
 

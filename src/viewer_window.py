@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Optional
@@ -24,7 +25,7 @@ from .dialogs import (
 from .file_manager import FileManager, TIMESTAMP_RE, get_image_timestamp
 from .grid_view import GridView
 from .image_cache import ImageCache, PAGE_STEP
-from .image_index import ImageIndex, format_filename, parse_filename
+from .image_index import ImageIndex, format_filename, is_video, parse_filename
 from .settings_manager import SettingsManager
 from .single_view import SingleView
 
@@ -151,6 +152,7 @@ class ViewerWindow(QMainWindow):
         if self._stack.currentIndex() == _SINGLE:
             self._single.set_image(img)
             self._single.set_path(path)
+            self._single.set_video(is_video(path))
             self._update_overlay()
         else:
             self._refresh_grid()
@@ -164,17 +166,11 @@ class ViewerWindow(QMainWindow):
         _, cats, caption = parse_filename(path.stem, self.file_mgr.known_categories)
 
         parts: list[str] = [path.name]
-        if cats or caption:
-            if cats:
-                cats_label = " + ".join(
-                    f"{c}\u2013{self.settings.categories.get(c, c)}" for c in sorted(cats)
-                )
-                tag = f"[{cats_label}]"
-            else:
-                tag = "[\u2013]"
-            if caption:
-                tag += f'  \u201c{caption}\u201d'
-            parts.append(tag)
+        if cats:
+            cats_label = " + ".join(
+                f"{c}\u2013{self.settings.categories.get(c, c)}" for c in sorted(cats)
+            )
+            parts.append(f"[{cats_label}]")
 
         total = len(self.index)
         if self.index.is_filtered:
@@ -986,6 +982,10 @@ class ViewerWindow(QMainWindow):
                     self._clear_filter()
                 else:
                     self.close()
+                return
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                if self.index.display and is_video(self.index[self._pos]):
+                    subprocess.Popen(["xdg-open", str(self.index[self._pos])])
                 return
             if key == Qt.Key.Key_Delete:
                 self._delete_current(permanent=False)

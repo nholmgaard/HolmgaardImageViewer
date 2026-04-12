@@ -41,6 +41,7 @@ Cancellation policy
 from __future__ import annotations
 
 import heapq
+import subprocess
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -48,6 +49,8 @@ from typing import Optional
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QImage, QImageReader
+
+from .image_index import VIDEO_EXTENSIONS
 
 # How far a single Page Down / Page Up jumps (must match viewer_window).
 PAGE_STEP = 10
@@ -416,7 +419,11 @@ def _detect_screen_max() -> tuple[int, int]:
 
 
 def _load_at_screen_res(path: Path, screen_max: tuple[int, int]) -> QImage:
-    """Decode image, scaling down to screen resolution if larger."""
+    """Decode image (or video thumbnail), scaling down to screen resolution."""
+    if path.suffix.lower() in VIDEO_EXTENSIONS:
+        thumb = _ensure_video_thumb(path)
+        return _load_at_screen_res(thumb, screen_max) if thumb else _blank_image()
+
     reader = QImageReader(str(path))
     reader.setAutoTransform(True)
     src = reader.size()
@@ -428,9 +435,41 @@ def _load_at_screen_res(path: Path, screen_max: tuple[int, int]) -> QImage:
             )
     img = reader.read()
     if img.isNull():
-        img = QImage(1, 1, QImage.Format.Format_RGB32)
-        img.fill(0)
+        img = _blank_image()
     return img
+
+
+def _blank_image() -> QImage:
+    img = QImage(1, 1, QImage.Format.Format_RGB32)
+    img.fill(0)
+    return img
+
+
+def _ensure_video_thumb(path: Path) -> Optional[Path]:
+    """Return a still-image thumbnail path for *path*, generating it if needed.
+
+    Looks for an existing file named ``<video_filename>.<img_ext>`` in the
+    same directory (e.g. ``foo.mp4.jpg``).  If none exists, runs ffmpeg to
+    capture the first frame and saves it as ``<video_filename>.jpg``.
+    Returns None if the thumbnail cannot be obtained.
+    """
+    for ext in (".jpg", ".jpeg", ".png"):
+        candidate = path.parent / (path.name + ext)
+        if candidate.exists():
+            return candidate
+
+    thumb = path.parent / (path.name + ".jpg")
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-i", str(path),
+             "-vframes", "1", "-q:v", "2", str(thumb)],
+            capture_output=True, timeout=30,
+        )
+        if result.returncode == 0 and thumb.exists():
+            return thumb
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
 
 
 def _make_thumb(img: QImage) -> QImage:

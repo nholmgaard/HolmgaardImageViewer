@@ -12,9 +12,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, QPoint, QRect, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import Qt, QPoint, QPointF, QRect, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QWidget
+
+from .image_index import is_video
 
 _SEL_COLOR  = QColor(0, 120, 215)
 _DEL_COLOR  = QColor(200, 30, 30, 180)
@@ -228,6 +230,24 @@ class GridView(QWidget):
             painter.fillRect(img_rect, QColor(30, 30, 30))
             painter.setPen(QColor(80, 80, 80))
             painter.drawText(img_rect, Qt.AlignmentFlag.AlignCenter, "\u2014")
+
+        # ── video play-button overlay ──────────────────────────────────────
+        if path and is_video(path) and pixmap and not pixmap.isNull():
+            cx = img_rect.x() + img_rect.width()  / 2
+            cy = img_rect.y() + img_rect.height() / 2
+            r  = min(img_rect.width(), img_rect.height()) * 0.12
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setBrush(QColor(0, 0, 0, 160))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(QPointF(cx, cy), r, r)
+            tr = r * 0.45
+            triangle = QPolygonF([
+                QPointF(cx - tr * 0.6, cy - tr),
+                QPointF(cx - tr * 0.6, cy + tr),
+                QPointF(cx + tr, cy),
+            ])
+            painter.setBrush(QColor(255, 255, 255, 220))
+            painter.drawPolygon(triangle)
 
         # ── deletion overlay ───────────────────────────────────────────────
         if slot in self._marked:
