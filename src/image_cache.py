@@ -111,8 +111,8 @@ class _PriorityPool:
 class ImageCache:
     """LRU cache with priority-aware background preloading and grid thumbnails."""
 
-    MAX_SIZE_FULL  = 200   # full-resolution display images
-    MAX_SIZE_THUMB = 600   # thumbnails (cheaper; keep more for grid scrolling)
+    MAX_SIZE_FULL  = 1000   # full-resolution display images
+    MAX_SIZE_THUMB = 3000   # thumbnails (cheaper; keep more for grid scrolling)
 
     def __init__(self) -> None:
         self.preload_ahead  = PAGE_STEP
