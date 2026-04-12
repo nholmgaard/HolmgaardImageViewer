@@ -126,6 +126,15 @@ class FilterDialog(QDialog):
             self._exc_btns.append(btn)
             exc_cat_row.addWidget(btn)
 
+        # ── cross-row exclusivity: checking a category unchecks its peer ────
+        inc_by_key = {btn.objectName(): btn for btn in self._inc_btns}
+        exc_by_key = {btn.objectName(): btn for btn in self._exc_btns}
+        for key in inc_by_key:
+            if key in exc_by_key:
+                ib, eb = inc_by_key[key], exc_by_key[key]
+                ib.toggled.connect(lambda on, b=eb: b.setChecked(False) if on else None)
+                eb.toggled.connect(lambda on, b=ib: b.setChecked(False) if on else None)
+
         # ── include pattern ───────────────────────────────────────────────
         self._pattern_edit = QLineEdit(current_pattern or "")
         self._pattern_edit.setPlaceholderText("Filename contains…")
