@@ -254,21 +254,14 @@ class CategoriesDialog(QDialog):
         self.setMinimumWidth(380)
 
         self._rows: list[tuple[QLineEdit, QLineEdit]] = []
-        form_layout = QVBoxLayout()
+        self._form_layout = QVBoxLayout()
 
         for key, name in categories.items():
-            row = QHBoxLayout()
-            key_edit = QLineEdit(key)
-            key_edit.setMaxLength(1)
-            key_edit.setFixedWidth(36)
-            key_edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:4px;")
-            name_edit = QLineEdit(name)
-            name_edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:4px;")
-            row.addWidget(key_edit)
-            row.addWidget(QLabel("→"))
-            row.addWidget(name_edit)
-            form_layout.addLayout(row)
-            self._rows.append((key_edit, name_edit))
+            self._add_row(key, name)
+
+        add_btn = QPushButton("+ Add category")
+        add_btn.setStyleSheet(_BTN)
+        add_btn.clicked.connect(lambda: self._add_row("", ""))
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -278,8 +271,42 @@ class CategoriesDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Key → Category name  (single uppercase letter):"))
-        layout.addLayout(form_layout)
+        layout.addLayout(self._form_layout)
+        layout.addWidget(add_btn)
         layout.addWidget(buttons)
+
+    def _add_row(self, key: str = "", name: str = "") -> None:
+        row_widget = QWidget()
+        row = QHBoxLayout(row_widget)
+        row.setContentsMargins(0, 0, 0, 0)
+        key_edit = QLineEdit(key)
+        key_edit.setMaxLength(1)
+        key_edit.setFixedWidth(36)
+        key_edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:4px;")
+        name_edit = QLineEdit(name)
+        name_edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:4px;")
+        del_btn = QPushButton("×")
+        del_btn.setFixedWidth(28)
+        del_btn.setStyleSheet(
+            "QPushButton{background:#3a2020;color:#e08080;border:1px solid #555;padding:2px;}"
+            "QPushButton:hover{background:#552020;}"
+        )
+        row.addWidget(key_edit)
+        row.addWidget(QLabel("→"))
+        row.addWidget(name_edit)
+        row.addWidget(del_btn)
+        self._form_layout.addWidget(row_widget)
+        entry = (key_edit, name_edit)
+        self._rows.append(entry)
+
+        def _remove() -> None:
+            self._rows.remove(entry)
+            row_widget.setParent(None)  # type: ignore[call-overload]
+
+        del_btn.clicked.connect(_remove)
+
+        if not key:
+            key_edit.setFocus()
 
     @property
     def categories(self) -> dict[str, str]:
@@ -292,57 +319,104 @@ class CategoriesDialog(QDialog):
         return result
 
 
+class RenameDialog(QDialog):
+    """Inline-style rename dialog: shows old name, edits the base part."""
+
+    def __init__(
+        self,
+        old_name: str,
+        proposed_base: str,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Rename file")
+        self.setStyleSheet(_DARK)
+        self.setMinimumWidth(560)
+
+        old_label = QLabel(f"Old name:  <b>{old_name}</b>")
+        old_label.setStyleSheet("color:#aaa;")
+
+        self._edit = QLineEdit(proposed_base)
+        self._edit.setStyleSheet("background:#2d2d2d;color:#e0e0e0;padding:6px;font-size:13px;")
+        self._edit.selectAll()
+
+        hint = QLabel("Edit the base name (category / caption are preserved).")
+        hint.setStyleSheet("color:#888;font-size:11px;")
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(old_label)
+        layout.addWidget(self._edit)
+        layout.addWidget(hint)
+        layout.addWidget(buttons)
+
+        self._edit.returnPressed.connect(self.accept)
+
+    @property
+    def new_base(self) -> str:
+        return self._edit.text().strip()
+
+
 class HelpDialog(QDialog):
     """Full keyboard-shortcut reference, dismissed by any key or click."""
 
     _HELP = """\
+  ?                 Show this help
+
 NAVIGATION
   →  Space          Next image
   ←  Backspace      Previous image
-  PageDown / PageUp  Jump ±10 images
+  PageDown / PageUp  Jump ±10 (accelerates when held)
   Home / End        First / last image
 
 ZOOM
-  -                 Zoom out  (1 → 2×2 → 3×3 grid)
-  +                 Zoom in   (3×3 → 2×2 → single)
+  -                 Zoom out  (single → 2×2 → 3×3 → 4×4 → 5×5)
+  +                 Zoom in
   Tab               Toggle 2×2 grid / single view
 
 CATEGORIES  (keys defined in settings)
-  R  W  H  T  …    Assign / toggle category
-  Shift + cat key   Assign category and edit caption
-  C                 Edit caption  (category must be set)
+  R  W  H  T  …    Toggle category on/off (multiple allowed)
+  Shift + cat key   Toggle category and edit caption
+  C                 Edit caption  (works without a category; stored as "-")
 
 DELETION
   Delete            Move current image to trash
   Shift+Delete      Permanently delete
 
 EDITING
+  F2                Rename file (timestamp prepended if missing)
+  Ctrl+C            Copy image to clipboard; copy filenames if grid marks active
   Ctrl+Z            Undo last rename
   Ctrl+G            Go to date…
   F                 Filter by category or filename pattern
-  Escape            Clear active filter  (or quit if none)
   I                 Toggle info overlay
 
-GRID VIEW  (2×2 or 3×3)
-  Arrow keys        Move selection
+GRID VIEW  (2×2 / 3×3 / 4×4 / 5×5)
+  Arrow keys        Move selection (scrolls at edges)
   Space             Toggle mark for deletion
   K                 Keep selected — mark all others for deletion
   Delete            Delete all marked (to trash)
   Shift+Delete      Delete all marked permanently
   Enter             Open selected image in single view
-  PageDown / PageUp  Next / previous group
+  PageDown / PageUp  Next / previous page (accelerates when held)
   Tab / Escape      Return to single view
+  Click             Select cell
+  Double-click      Open selected image in single view
+  Mouse wheel       Scroll one row
+  R  W  H  T  …    Assign / toggle category on selected image
+  C                 Edit caption on selected image
 
 SETTINGS
   Ctrl+O            Change image root directory
   Ctrl+E            Edit category definitions
 
 EXIT
-  Escape            Clear filter, or quit when no filter is active
-  Ctrl+Q            Quit
-  Ctrl+C            Quit
-
-  ?                 Show this help
+  Escape            Clear filter (if active), or quit
 """
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:

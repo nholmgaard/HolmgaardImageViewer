@@ -17,8 +17,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "H": "Hobby",
         "T": "Temporary",
     },
-    "preload_ahead": 40,
-    "preload_behind": 40,
     "show_overlay": True,
     "filter_category": None,
     "filter_pattern": None,
@@ -73,14 +71,6 @@ class SettingsManager:
     @categories.setter
     def categories(self, value: dict[str, str]) -> None:
         self._data["categories"] = value
-
-    @property
-    def preload_ahead(self) -> int:
-        return int(self._data.get("preload_ahead", 6))
-
-    @property
-    def preload_behind(self) -> int:
-        return int(self._data.get("preload_behind", 2))
 
     @property
     def show_overlay(self) -> bool:

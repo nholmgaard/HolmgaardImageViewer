@@ -80,10 +80,15 @@ class ImageIndex:
     def is_filtered(self) -> bool:
         return self._filter_func is not None
 
+    @property
+    def total_count(self) -> int:
+        """Total number of images, ignoring any active filter."""
+        return len(self._all)
+
     def filter_by_category(self, category: str, known_categories: set[str]) -> None:
         def _match(p: Path) -> bool:
-            _, cat, _ = parse_filename(p.stem, known_categories)
-            return cat == category
+            _, cats, _ = parse_filename(p.stem, known_categories)
+            return category in cats
 
         self.set_filter(_match)
 
@@ -137,29 +142,42 @@ class ImageIndex:
 
 # ── filename parsing ──────────────────────────────────────────────────────────
 
-def parse_filename(stem: str, known_categories: set[str]) -> tuple[str, Optional[str], Optional[str]]:
-    """Split *stem* into (base, category, caption).
+def parse_filename(stem: str, known_categories: set[str]) -> tuple[str, set[str], Optional[str]]:
+    """Split *stem* into (base, categories, caption).
 
-    Expected format: ``<base> <CAT> [<caption>]``
-    where CAT is a single uppercase letter present in *known_categories*.
-    Scans left-to-right; first match wins.
+    Recognised formats (space-separated tokens after base):
+      ``<CATS> [<caption>]``  — one or more category letters, e.g. "R", "RH"
+      ``- <caption>``         — literal "-" means: caption but no category
+    Scans left-to-right; first matching token wins.
     """
     parts = stem.split(" ")
     for i, part in enumerate(parts):
-        if i > 0 and part in known_categories:
-            base = " ".join(parts[:i])
-            caption = " ".join(parts[i + 1 :]) or None
-            return base, part, caption
-    return stem, None, None
+        if i > 0:
+            if part == "-":
+                base    = " ".join(parts[:i])
+                caption = " ".join(parts[i + 1:]) or None
+                return base, set(), caption
+            if part and all(c in known_categories for c in part):
+                base    = " ".join(parts[:i])
+                caption = " ".join(parts[i + 1:]) or None
+                return base, set(part), caption
+    return stem, set(), None
 
 
-def format_filename(base: str, category: Optional[str], caption: Optional[str]) -> str:
-    """Reconstruct a filename stem from its components."""
-    if not category:
+def format_filename(base: str, categories: set[str], caption: Optional[str]) -> str:
+    """Reconstruct a filename stem from its components.
+
+    If *caption* is set but *categories* is empty, uses "-" as a placeholder
+    so the caption is preserved in the filename.
+    """
+    if caption and not categories:
+        return f"{base} - {caption}"
+    if not categories:
         return base
+    cats_str = "".join(sorted(categories))
     if caption:
-        return f"{base} {category} {caption}"
-    return f"{base} {category}"
+        return f"{base} {cats_str} {caption}"
+    return f"{base} {cats_str}"
 
 
 # ── internal helpers ──────────────────────────────────────────────────────────

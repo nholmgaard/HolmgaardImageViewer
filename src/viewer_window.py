@@ -2,25 +2,28 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QMainWindow, QMessageBox, QStackedWidget, QWidget
+from PySide6.QtGui import QClipboard, QKeyEvent
+from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget, QWidget
 
+from . import action_log
 from .dialogs import (
     CaptionDialog,
     CategoriesDialog,
     FilterDialog,
     GoToDateDialog,
     HelpDialog,
+    RenameDialog,
     SetupDialog,
 )
-from .file_manager import FileManager
+from .file_manager import FileManager, TIMESTAMP_RE, get_image_timestamp
 from .grid_view import GridView
 from .image_cache import ImageCache
-from .image_index import ImageIndex, parse_filename
+from .image_index import ImageIndex, format_filename, parse_filename
 from .settings_manager import SettingsManager
 from .single_view import SingleView
 
@@ -29,7 +32,7 @@ _SINGLE = 0
 _GRID = 1
 
 # Zoom levels: (cols, rows). Index 0 = single view (handled separately).
-ZOOM_LEVELS: list[tuple[int, int]] = [(2, 2), (3, 3)]
+ZOOM_LEVELS: list[tuple[int, int]] = [(2, 2), (3, 3), (4, 4), (5, 5)]
 
 
 class ViewerWindow(QMainWindow):
@@ -39,7 +42,7 @@ class ViewerWindow(QMainWindow):
         super().__init__()
         self.settings = settings
         self.index = ImageIndex()
-        self.cache = ImageCache(settings.preload_ahead, settings.preload_behind)
+        self.cache = ImageCache()
         self.file_mgr = FileManager(settings.categories)
 
         self._pos = 0           # current index into index.display
@@ -47,7 +50,14 @@ class ViewerWindow(QMainWindow):
         # 0 = single view; 1..len(ZOOM_LEVELS) = grid at ZOOM_LEVELS[level-1]
         self._zoom_level = 0
 
+        # Key-repeat acceleration state
+        self._repeat_key: int      = 0    # Qt.Key currently held (0 = none)
+        self._repeat_count: int    = 0    # auto-repeat events for this key
+        self._repeat_last_t: float = 0.0  # monotonic time of last auto-repeat
+        self._repeat_interval: float = 0.0  # measured inter-repeat interval (s)
+
         self._setup_ui()
+        action_log.log_session_start()
         self._initial_setup()
 
     # ── UI construction ───────────────────────────────────────────────────────
@@ -65,6 +75,9 @@ class ViewerWindow(QMainWindow):
         self._stack.addWidget(self._single)   # _SINGLE = 0
         self._stack.addWidget(self._grid)     # _GRID   = 1
         self.setCentralWidget(self._stack)
+
+        self._grid.selection_confirmed.connect(self._on_grid_confirmed)
+        self._grid.cell_clicked.connect(self._on_grid_cell_clicked)
 
         # Auto-save position every 30 s so progress survives a crash
         self._autosave = QTimer(self)
@@ -93,6 +106,7 @@ class ViewerWindow(QMainWindow):
     def _scan_and_restore(self, root: Path) -> None:
         self.index.scan(root)
         self._apply_saved_filter()
+        action_log.log("SCAN", f"{root}  total={len(self.index._all)}  shown={len(self.index)}")
 
         if not self.index.display:
             self._single.set_placeholder("No images found.")
@@ -137,12 +151,17 @@ class ViewerWindow(QMainWindow):
         if not self.index.display:
             return
         path = self.index[self._pos]
-        base, cat, caption = parse_filename(path.stem, self.file_mgr.known_categories)
+        _, cats, caption = parse_filename(path.stem, self.file_mgr.known_categories)
 
         parts: list[str] = [path.name]
-        if cat:
-            cat_name = self.settings.categories.get(cat, cat)
-            tag = f"[{cat} \u2013 {cat_name}]"
+        if cats or caption:
+            if cats:
+                cats_label = " + ".join(
+                    f"{c}\u2013{self.settings.categories.get(c, c)}" for c in sorted(cats)
+                )
+                tag = f"[{cats_label}]"
+            else:
+                tag = "[\u2013]"
             if caption:
                 tag += f'  \u201c{caption}\u201d'
             parts.append(tag)
@@ -154,20 +173,54 @@ class ViewerWindow(QMainWindow):
         self._single.set_overlay("    ".join(parts))
 
     def _refresh_grid(self) -> None:
-        n = len(self.index.display)
-        cc = self._grid.cell_count
+        n   = len(self.index.display)
+        cc  = self._grid.cell_count
+        any_missing = False
         for slot in range(cc):
             di = self._grid_offset + slot
             if di < n:
                 path = self.index[di]
-                # Use pre-scaled thumbnail: QPixmap.fromImage(tiny_img) is
-                # a trivial GPU upload — no main-thread scaling needed.
-                img = self.cache.get_or_load_thumb(path)
+                # Non-blocking: use cached thumbnail if available; show
+                # placeholder otherwise and let the background loader fill it in.
+                img = self.cache.get_thumb(path)
+                if img is None:
+                    any_missing = True
                 self._grid.set_slot(slot, img, path)
             else:
                 self._grid.set_slot(slot, None, None)
         sel = max(0, min(cc - 1, self._pos - self._grid_offset))
         self._grid.set_selection(sel)
+        # Preload enough to cover the visible cells plus look-ahead
+        ahead = max(self.cache.preload_ahead, cc * 2)
+        self.cache.preload_around(self._pos, self.index.display,
+                                  ahead=ahead, behind=max(self.cache.preload_behind, cc))
+        self._grid.set_status(self._pos + 1, n, self.index.is_filtered)
+
+        # If some cells are still loading, poll until they arrive
+        if any_missing:
+            QTimer.singleShot(80, self._grid_poll)
+
+    def _grid_poll(self) -> None:
+        """Called ~80 ms after a non-blocking refresh; fills in any cells that
+        have since been loaded by background threads."""
+        if self._stack.currentIndex() != _GRID:
+            return
+        n  = len(self.index.display)
+        cc = self._grid.cell_count
+        any_missing = False
+        for slot in range(cc):
+            di = self._grid_offset + slot
+            if di < n:
+                path = self.index[di]
+                img = self.cache.get_thumb(path)
+                if img is None:
+                    any_missing = True
+                else:
+                    # Only update the slot if it was blank before
+                    if self._grid.slot_image(slot) is None:
+                        self._grid.set_slot(slot, img, path)
+        if any_missing:
+            QTimer.singleShot(80, self._grid_poll)
 
     # ── navigation ────────────────────────────────────────────────────────────
 
@@ -177,7 +230,14 @@ class ViewerWindow(QMainWindow):
             return
         self._pos = max(0, min(n - 1, self._pos + delta))
         self._show_current()
-        self.cache.preload_around(self._pos, self.index.display)
+        multiplier = abs(delta)
+        direction  = 1 if delta > 0 else -1
+        if multiplier > 1:
+            self.cache.preload_directional(self._pos, self.index.display,
+                                           direction, multiplier)
+        else:
+            self.cache.preload_around(self._pos, self.index.display)
+        action_log.log("NAVIGATE", f"pos={self._pos}  {self.index[self._pos].name}")
 
     # ── zoom ──────────────────────────────────────────────────────────────────
 
@@ -189,10 +249,12 @@ class ViewerWindow(QMainWindow):
         self._zoom_level = new_level
         if new_level == 0:
             self._exit_grid()
+            action_log.log("ZOOM", "single view")
         else:
             cols, rows = ZOOM_LEVELS[new_level - 1]
             self._grid.set_grid_size(cols, rows)
             self._enter_grid()
+            action_log.log("ZOOM", f"{cols}x{rows} grid")
 
     def _tab_toggle(self) -> None:
         """Tab: toggle between single view and 2×2 grid."""
@@ -223,15 +285,21 @@ class ViewerWindow(QMainWindow):
         self._stack.setCurrentIndex(_SINGLE)
         self._show_current()
 
+    # ── grid position helper ──────────────────────────────────────────────────
+
+    def _sync_pos(self) -> None:
+        """Keep self._pos aligned with the selected grid cell when in grid view."""
+        if self._stack.currentIndex() == _GRID:
+            self._pos = self._grid_offset + self._grid.selected
+
     # ── category / caption ───────────────────────────────────────────────────
 
     def _assign_category(self, cat: str, prompt_caption: bool = False) -> None:
+        self._sync_pos()
         if not self.index.display:
             return
         old_path = self.index[self._pos]
-        _, existing_cat, existing_caption = parse_filename(
-            old_path.stem, self.file_mgr.known_categories
-        )
+        _, _, existing_caption = parse_filename(old_path.stem, self.file_mgr.known_categories)
 
         caption = existing_caption
         if prompt_caption:
@@ -250,19 +318,24 @@ class ViewerWindow(QMainWindow):
         if new_path != old_path:
             self.cache.rename(old_path, new_path)
             self.index.rename(old_path, new_path)
+            action_log.log("CATEGORY", f"{old_path.name} → {new_path.name}")
+        else:
+            action_log.log("CATEGORY", f"no change  {old_path.name}")
 
         self._show_current()
+        if self._stack.currentIndex() == _GRID:
+            self._grid_arrow(1, 0)
 
     def _edit_caption(self) -> None:
+        self._sync_pos()
         if not self.index.display:
             return
         path = self.index[self._pos]
-        _, cat, caption = parse_filename(path.stem, self.file_mgr.known_categories)
-        if not cat:
-            self._status_flash("Assign a category first (R/W/H/T\u2026)")
-            return
-        cat_name = self.settings.categories.get(cat, cat)
-        dlg = CaptionDialog(caption, cat, cat_name, self)
+        _, cats, caption = parse_filename(path.stem, self.file_mgr.known_categories)
+        # Show the first assigned category in the dialog title, or a generic label
+        first_cat = min(cats) if cats else ""
+        cat_name = self.settings.categories.get(first_cat, "Caption") if first_cat else "Caption"
+        dlg = CaptionDialog(caption, first_cat or "\u2013", cat_name, self)
         if not dlg.exec():
             return
         try:
@@ -273,7 +346,10 @@ class ViewerWindow(QMainWindow):
         if new_path != path:
             self.cache.rename(path, new_path)
             self.index.rename(path, new_path)
+            action_log.log("CAPTION", f"{path.name} → {new_path.name}")
         self._show_current()
+        if self._stack.currentIndex() == _GRID:
+            self._grid_arrow(1, 0)
 
     # ── deletion ─────────────────────────────────────────────────────────────
 
@@ -294,6 +370,7 @@ class ViewerWindow(QMainWindow):
         self._pos = min(self._pos, max(0, len(self.index) - 1))
         self._show_current()
         self.cache.preload_around(self._pos, self.index.display)
+        action_log.log("DELETE", f"{'permanent' if permanent else 'trash'}  {path.name}")
 
     def _delete_grid_marked(self, permanent: bool = False) -> None:
         paths = self._grid.marked_paths
@@ -338,6 +415,47 @@ class ViewerWindow(QMainWindow):
 
         self._refresh_grid()
         self.cache.preload_around(self._pos, self.index.display)
+        deleted = [p.name for p in paths]
+        action_log.log("DELETE_GRID", f"{'permanent' if permanent else 'trash'}  {deleted}")
+
+    # ── rename ────────────────────────────────────────────────────────────────
+
+    def _rename_file(self) -> None:
+        """F2: rename the base portion of the current file's name.
+
+        If the base doesn't start with a YYYYMMDD-HHMMSS timestamp, one is
+        prepended (from EXIF DateTimeOriginal, or file mtime as fallback).
+        Category and caption are preserved.
+        """
+        self._sync_pos()
+        if not self.index.display:
+            return
+        path = self.index[self._pos]
+        base, _cats, _ = parse_filename(path.stem, self.file_mgr.known_categories)
+
+        if TIMESTAMP_RE.match(base):
+            proposed_base = base
+        else:
+            ts = get_image_timestamp(path)
+            proposed_base = f"{ts} {base}" if base else ts
+
+        dlg = RenameDialog(path.name, proposed_base, self)
+        if not dlg.exec():
+            return
+        new_base = dlg.new_base
+        if not new_base or new_base == base:
+            return
+
+        try:
+            new_path = self.file_mgr.rename_base(path, new_base)
+        except FileExistsError as exc:
+            QMessageBox.warning(self, "Rename failed", str(exc))
+            return
+
+        self.cache.rename(path, new_path)
+        self.index.rename(path, new_path)
+        self._show_current()
+        action_log.log("RENAME", f"{path.name} → {new_path.name}")
 
     # ── filter ────────────────────────────────────────────────────────────────
 
@@ -372,6 +490,7 @@ class ViewerWindow(QMainWindow):
         self._pos = self.index.find_path(current_path) if current_path else 0
         self._show_current()
         self.cache.preload_around(self._pos, self.index.display)
+        action_log.log("FILTER", f"cat={cat!r} pat={pat!r} results={len(self.index)}")
 
     def _clear_filter(self) -> None:
         if not self.index.is_filtered:
@@ -433,11 +552,10 @@ class ViewerWindow(QMainWindow):
     # ── grid arrow navigation ─────────────────────────────────────────────────
 
     def _grid_arrow(self, dcol: int, drow: int) -> None:
-        """Move the grid selection, scrolling the window instead of wrapping.
+        """Move the grid selection.  The grid scrolls only vertically (by rows).
 
-        When the selection is already at the corresponding edge, the grid
-        window shifts by one column or one row so new images scroll into view.
-        The selection stays at the edge position after a scroll.
+        Left/right arrows wrap to the previous/next row when at an edge;
+        up/down arrows scroll the window when at the top/bottom edge.
         """
         cols = self._grid.cols
         rows = self._grid.rows
@@ -445,39 +563,129 @@ class ViewerWindow(QMainWindow):
         col  = sel % cols
         row  = sel // cols
         n    = len(self.index.display)
+        cc   = self._grid.cell_count
 
-        if dcol == -1 and col == 0:
-            # Left edge → scroll grid window back by 1
-            if self._grid_offset > 0:
-                self._grid_offset -= 1
-                self._pos = self._grid_offset + sel   # selection keeps same slot
-                self._refresh_grid()
-        elif dcol == 1 and col == cols - 1:
-            # Right edge → scroll grid window forward by 1
-            if self._grid_offset + sel + 1 < n:
-                self._grid_offset += 1
-                self._pos = self._grid_offset + sel
-                self._refresh_grid()
-        elif drow == -1 and row == 0:
-            # Top edge → scroll grid window back by one row
-            step = cols
-            if self._grid_offset >= step:
-                self._grid_offset -= step
-                self._pos = self._grid_offset + sel
-                self._refresh_grid()
-        elif drow == 1 and row == rows - 1:
-            # Bottom edge → scroll grid window forward by one row
-            step = cols
-            if self._grid_offset + sel + 1 < n:
-                self._grid_offset += step
-                self._grid_offset = min(self._grid_offset, max(0, n - self._grid.cell_count))
-                self._pos = min(n - 1, self._grid_offset + sel)
-                self._refresh_grid()
-        else:
-            # Interior move — just shift selection
-            self._grid.move_selection(dcol, drow)
+        if dcol == 1:
+            if col < cols - 1:
+                # Interior → move right
+                self._grid.move_selection(1, 0)
+                self._pos = self._grid_offset + self._grid.selected
+            elif row < rows - 1:
+                # Right edge, not bottom row → wrap to first col of next row
+                new_sel = (row + 1) * cols
+                if self._grid_offset + new_sel < n:
+                    self._grid.set_selection(new_sel)
+                    self._pos = self._grid_offset + new_sel
+            else:
+                # Bottom-right corner → scroll down one row, land at first col
+                if self._grid_offset + cc < n:
+                    self._grid_offset = min(self._grid_offset + cols, max(0, n - cc))
+                    new_sel = (rows - 1) * cols
+                    self._pos = min(n - 1, self._grid_offset + new_sel)
+                    self._refresh_grid()
+
+        elif dcol == -1:
+            if col > 0:
+                # Interior → move left
+                self._grid.move_selection(-1, 0)
+                self._pos = self._grid_offset + self._grid.selected
+            elif row > 0:
+                # Left edge, not top row → wrap to last col of previous row
+                new_sel = (row - 1) * cols + (cols - 1)
+                self._grid.set_selection(new_sel)
+                self._pos = self._grid_offset + new_sel
+            else:
+                # Top-left corner → scroll up one row, land at last col
+                if self._grid_offset >= cols:
+                    self._grid_offset -= cols
+                    new_sel = cols - 1
+                    self._pos = self._grid_offset + new_sel
+                    self._refresh_grid()
+
+        elif drow == -1:
+            if row > 0:
+                # Interior → move up
+                self._grid.move_selection(0, -1)
+                self._pos = self._grid_offset + self._grid.selected
+            else:
+                # Top edge → scroll up one row
+                if self._grid_offset >= cols:
+                    self._grid_offset -= cols
+                    self._pos = self._grid_offset + sel
+                    self._refresh_grid()
+
+        elif drow == 1:
+            if row < rows - 1:
+                # Interior → move down
+                self._grid.move_selection(0, 1)
+                self._pos = self._grid_offset + self._grid.selected
+            else:
+                # Bottom edge → scroll down one row
+                if self._grid_offset + sel + 1 < n:
+                    self._grid_offset = min(self._grid_offset + cols, max(0, n - cc))
+                    self._pos = min(n - 1, self._grid_offset + sel)
+                    self._refresh_grid()
 
     # ── keyboard handling ─────────────────────────────────────────────────────
+
+    def _accel_multiplier(self, key: int, event: QKeyEvent) -> int:
+        """Return navigation multiplier for held keys.
+
+        Measures the actual inter-repeat interval from event timestamps.
+        Multiplier increments by 1 for every ~10 repeat intervals of holding,
+        so the acceleration adapts automatically to the keyboard's repeat rate.
+        """
+        now = time.monotonic()
+
+        if not event.isAutoRepeat():
+            self._repeat_key      = key
+            self._repeat_count    = 0
+            self._repeat_last_t   = 0.0
+            self._repeat_interval = 0.0
+            return 1
+
+        if self._repeat_key != key:
+            self._repeat_key      = key
+            self._repeat_count    = 0
+            self._repeat_last_t   = 0.0
+            self._repeat_interval = 0.0
+
+        self._repeat_count += 1
+
+        if self._repeat_count == 1:
+            self._repeat_last_t = now
+            return 1
+
+        # Update running estimate of the inter-repeat gap
+        gap = now - self._repeat_last_t
+        self._repeat_last_t = now
+        if gap > 0.005:   # ignore near-zero spurious events
+            if self._repeat_interval == 0.0:
+                self._repeat_interval = gap
+            else:
+                # Slow exponential moving average so one jittery event
+                # doesn't throw off the estimate
+                self._repeat_interval = 0.85 * self._repeat_interval + 0.15 * gap
+
+        if self._repeat_interval > 0:
+            # One multiplier level per 10 repeat intervals of holding.
+            # At 30 Hz repeat: step = 10, level changes every ~333 ms.
+            # At 15 Hz repeat: step = 10, level changes every ~667 ms.
+            # Adapts automatically: faster keyboards accelerate faster.
+            step = 10
+            multiplier = self._repeat_count // step + 1
+        else:
+            multiplier = 1
+
+        return max(1, multiplier)
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:  # type: ignore[override]
+        if not event.isAutoRepeat():
+            self._repeat_key      = 0
+            self._repeat_count    = 0
+            self._repeat_last_t   = 0.0
+            self._repeat_interval = 0.0
+        super().keyReleaseEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # type: ignore[override]
         key = event.key()
@@ -498,6 +706,11 @@ class ViewerWindow(QMainWindow):
         # Help — ? is Shift+/ on most keyboards; handle regardless of modifier
         if key in (Qt.Key.Key_Question, Qt.Key.Key_Slash) and not ctrl:
             HelpDialog(self).exec()
+            return
+
+        # Rename — works in both single and grid views
+        if key == Qt.Key.Key_F2 and no_mod:
+            self._rename_file()
             return
 
         # Zoom — works on regular and numpad +/- (numpad adds KeypadModifier)
@@ -542,15 +755,17 @@ class ViewerWindow(QMainWindow):
                     return
                 if key == Qt.Key.Key_PageDown:
                     cc = self._grid.cell_count
+                    step = cc * self._accel_multiplier(key, event)
                     self._grid_offset = min(
-                        self._grid_offset + cc, max(0, len(self.index) - cc)
+                        self._grid_offset + step, max(0, len(self.index) - cc)
                     )
                     self._pos = self._grid_offset
                     self._refresh_grid()
                     return
                 if key == Qt.Key.Key_PageUp:
                     cc = self._grid.cell_count
-                    self._grid_offset = max(0, self._grid_offset - cc)
+                    step = cc * self._accel_multiplier(key, event)
+                    self._grid_offset = max(0, self._grid_offset - step)
                     self._pos = self._grid_offset
                     self._refresh_grid()
                     return
@@ -565,16 +780,16 @@ class ViewerWindow(QMainWindow):
         # ── single-view shortcuts ─────────────────────────────────────────
         if no_mod:
             if key in (Qt.Key.Key_Right, Qt.Key.Key_Space):
-                self._navigate(1)
+                self._navigate(self._accel_multiplier(key, event))
                 return
             if key in (Qt.Key.Key_Left, Qt.Key.Key_Backspace):
-                self._navigate(-1)
+                self._navigate(-self._accel_multiplier(key, event))
                 return
             if key == Qt.Key.Key_PageDown:
-                self._navigate(10)
+                self._navigate(10 * self._accel_multiplier(key, event))
                 return
             if key == Qt.Key.Key_PageUp:
-                self._navigate(-10)
+                self._navigate(-10 * self._accel_multiplier(key, event))
                 return
             if key == Qt.Key.Key_Home:
                 self._navigate(-len(self.index))
@@ -635,11 +850,67 @@ class ViewerWindow(QMainWindow):
             if key == Qt.Key.Key_E:
                 self._edit_categories()
                 return
-            if key in (Qt.Key.Key_Q, Qt.Key.Key_W, Qt.Key.Key_C):
-                self.close()
+            if key == Qt.Key.Key_C:
+                self._copy_to_clipboard()
                 return
 
         super().keyPressEvent(event)
+
+    # ── clipboard ────────────────────────────────────────────────────────────
+
+    def _copy_to_clipboard(self) -> None:
+        """Ctrl+C: copy current image (single view) or marked filenames (grid)."""
+        clipboard = QApplication.clipboard()
+        in_grid = self._stack.currentIndex() == _GRID
+
+        if in_grid:
+            marked = self._grid.marked_paths
+            if marked:
+                text = ";".join(str(p) for p in marked)
+                clipboard.setText(text)
+                action_log.log("CLIPBOARD", f"{len(marked)} paths copied")
+                self._status_flash(f"Copied {len(marked)} filename(s) to clipboard")
+                return
+
+        # Single view (or grid with no marks): copy the image itself
+        if not self.index.display:
+            return
+        path = self.index[self._pos]
+        img = self.cache.get_or_load(path)
+        from PySide6.QtGui import QPixmap
+        clipboard.setPixmap(QPixmap.fromImage(img))
+        action_log.log("CLIPBOARD", f"image  {path.name}")
+        self._status_flash(f"Copied {path.name} to clipboard")
+
+    # ── mouse ─────────────────────────────────────────────────────────────────
+
+    def wheelEvent(self, event) -> None:  # type: ignore[override]
+        delta = event.angleDelta().y()
+        if not delta:
+            event.ignore()
+            return
+        in_grid = self._stack.currentIndex() == _GRID
+        if in_grid:
+            if delta < 0:
+                self._grid_arrow(0, 1)
+            else:
+                self._grid_arrow(0, -1)
+        else:
+            if delta < 0:
+                self._navigate(1)
+            else:
+                self._navigate(-1)
+        event.accept()
+
+    def _on_grid_cell_clicked(self, slot: int) -> None:
+        """Single click: keep self._pos aligned with the selected cell."""
+        self._pos = min(len(self.index) - 1, max(0, self._grid_offset + slot))
+
+    def _on_grid_confirmed(self, slot: int) -> None:
+        """Double-click on a grid cell: jump to that image in single view."""
+        self._pos = min(len(self.index) - 1, max(0, self._grid_offset + slot))
+        self._zoom_level = 0
+        self._exit_grid()
 
     # ── lifecycle ─────────────────────────────────────────────────────────────
 

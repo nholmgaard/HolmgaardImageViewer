@@ -12,24 +12,27 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, QRect, Signal
+from PySide6.QtCore import Qt, QPoint, QRect, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
-_SEL_COLOR = QColor(0, 120, 215)
-_DEL_COLOR = QColor(200, 30, 30, 180)
+_SEL_COLOR  = QColor(0, 120, 215)
+_DEL_COLOR  = QColor(200, 30, 30, 180)
 _FONT_FILE  = QFont("monospace", 10)
 _FONT_SLOT  = QFont("monospace", 9)
 _FONT_X     = QFont("sans-serif", 36, QFont.Weight.Bold)
-_LABEL_H = 22
-_BORDER  = 3
-_PAD     = 4
+_FONT_STATUS = QFont("monospace", 11)
+_LABEL_H  = 22
+_STATUS_H = 24   # height of the top status bar
+_BORDER   = 3
+_PAD      = 4
 
 
 class GridView(QWidget):
     """Displays cols × rows images in a uniform grid."""
 
-    selection_confirmed = Signal(int)
+    selection_confirmed = Signal(int)   # double-click: open in single view
+    cell_clicked        = Signal(int)   # single click: selection changed
 
     def __init__(self, cols: int = 2, rows: int = 2,
                  parent: Optional[QWidget] = None) -> None:
@@ -37,6 +40,7 @@ class GridView(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self._cols = cols
         self._rows = rows
+        self._status_text = ""
         self._reset_slots()
 
     # ── grid size ─────────────────────────────────────────────────────────────
@@ -59,7 +63,18 @@ class GridView(QWidget):
         self._reset_slots()
         self.update()
 
+    def set_status(self, pos: int, total: int, filtered: bool) -> None:
+        filter_note = f"  (filtered: {total})" if filtered else ""
+        self._status_text = f"{pos}\u202f/\u202f{total}{filter_note}"
+        self.update()
+
     # ── public API ────────────────────────────────────────────────────────────
+
+    def slot_image(self, slot: int) -> Optional[QImage]:
+        """Return the QImage currently held in *slot* (None if empty)."""
+        if 0 <= slot < self.cell_count:
+            return self._images[slot]
+        return None
 
     def set_slot(self, slot: int, image: Optional[QImage],
                  path: Optional[Path]) -> None:
@@ -109,6 +124,26 @@ class GridView(QWidget):
 
     # ── Qt events ─────────────────────────────────────────────────────────────
 
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            slot = self._slot_at(event.pos())
+            if slot is not None:
+                self.set_selection(slot)
+                self.cell_clicked.emit(slot)
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            slot = self._slot_at(event.pos())
+            if slot is not None:
+                self.set_selection(slot)
+                self.selection_confirmed.emit(slot)
+        super().mouseDoubleClickEvent(event)
+
+    def wheelEvent(self, event) -> None:  # type: ignore[override]
+        # Let wheel events propagate to the parent (ViewerWindow handles them).
+        event.ignore()
+
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         # Cell dimensions changed — recompute all cached pixmaps.
         for slot in range(self.cell_count):
@@ -118,7 +153,20 @@ class GridView(QWidget):
 
     def paintEvent(self, _event) -> None:  # type: ignore[override]
         painter = QPainter(self)
-        painter.fillRect(0, 0, self.width(), self.height(), QColor(0, 0, 0))
+        w, h = self.width(), self.height()
+        painter.fillRect(0, 0, w, h, QColor(0, 0, 0))
+
+        # Status bar at the top
+        if self._status_text:
+            painter.fillRect(0, 0, w, _STATUS_H, QColor(20, 20, 20))
+            painter.setPen(QColor(200, 200, 200))
+            painter.setFont(_FONT_STATUS)
+            painter.drawText(
+                QRect(12, 0, w - 24, _STATUS_H),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                self._status_text,
+            )
+
         for slot, rect in enumerate(self._cell_rects()):
             self._draw_cell(painter, slot, rect)
         painter.end()
@@ -149,11 +197,17 @@ class GridView(QWidget):
         )
 
     def _draw_cell(self, painter: QPainter, slot: int, rect: QRect) -> None:
+        path = self._paths[slot]
+
+        # Empty slot (beyond end of image list) — draw nothing
+        if path is None:
+            painter.fillRect(rect, QColor(0, 0, 0))
+            return
+
         img_rect   = QRect(rect.x(), rect.y(), rect.width(), rect.height() - _LABEL_H)
         label_rect = QRect(rect.x(), rect.bottom() - _LABEL_H + 1,
                            rect.width(), _LABEL_H)
         pixmap = self._pixmaps[slot]
-        path   = self._paths[slot]
 
         # ── image ──────────────────────────────────────────────────────────
         if pixmap and not pixmap.isNull():
@@ -184,7 +238,7 @@ class GridView(QWidget):
         painter.fillRect(label_rect, QColor(20, 20, 20))
         painter.setPen(QColor(200, 200, 200))
         painter.setFont(_FONT_FILE)
-        name = path.name if path else "\u2014"
+        name = path.name
         name = painter.fontMetrics().elidedText(
             name, Qt.TextElideMode.ElideMiddle, label_rect.width() - 8
         )
@@ -203,14 +257,21 @@ class GridView(QWidget):
             str(slot + 1),
         )
 
+    def _slot_at(self, pos: QPoint) -> Optional[int]:
+        for slot, rect in enumerate(self._cell_rects()):
+            if rect.contains(pos):
+                return slot
+        return None
+
     def _cell_rects(self) -> list[QRect]:
         w, h = self.width(), self.height()
+        top = _STATUS_H  # reserve space for the status bar
         cw = max(1, (w - _PAD * (self._cols + 1)) // self._cols)
-        ch = max(1, (h - _PAD * (self._rows + 1)) // self._rows)
+        ch = max(1, (h - top - _PAD * (self._rows + 1)) // self._rows)
         return [
             QRect(
                 _PAD + col * (cw + _PAD),
-                _PAD + row * (ch + _PAD),
+                top + _PAD + row * (ch + _PAD),
                 cw, ch,
             )
             for row in range(self._rows)

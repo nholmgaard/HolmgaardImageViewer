@@ -11,15 +11,26 @@ Level 2 — grid thumbnails
     set_slot() just calls QPixmap.fromImage(tiny_img) which is a trivial
     GPU upload — no scaling on the main thread.
 
-Both levels are populated by the same background loader, so there is no
-extra round-trip or separate submission needed.
+Both levels are populated by the same background loader.
+
+Cancellation policy
+    Every submitted Future is tracked.  When the preload window moves we
+    cancel queued (not-yet-started) futures that fall outside the window.
+    The cancel window is intentionally generous — at least 2× the submit
+    window — so that images loaded during a fast forward run stay queued
+    for the inevitable reversal, rather than being cancelled and re-loaded
+    from scratch.
+
+    preload_around   — never cancels; just adds missing items.  Steady-state.
+    preload_directional — cancels only what is clearly stale (outside a 2×
+                          symmetric window around the current position).
 """
 
 from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
@@ -30,39 +41,52 @@ from PySide6.QtGui import QImage, QImageReader
 PAGE_STEP = 10
 
 # Grid thumbnails: largest dimension in pixels.
-# Sized for a 2×2 cell at 1920-wide screen (≈ 960 px) with a safety margin.
 THUMB_LONG_SIDE = 1024
 
 
 class ImageCache:
     """LRU cache with priority-aware background preloading and grid thumbnails."""
 
-    MAX_SIZE = 200
+    MAX_SIZE_FULL  = 200   # full-resolution display images
+    MAX_SIZE_THUMB = 600   # thumbnails (cheaper; keep more for grid scrolling)
 
-    def __init__(self, preload_ahead: int = PAGE_STEP,
-                 preload_behind: int = PAGE_STEP) -> None:
-        self.preload_ahead  = preload_ahead
-        self.preload_behind = preload_behind
+    def __init__(self) -> None:
+        self.preload_ahead  = PAGE_STEP
+        self.preload_behind = PAGE_STEP
 
         self._cache:       OrderedDict[Path, QImage] = OrderedDict()
         self._thumb_cache: OrderedDict[Path, QImage] = OrderedDict()
-        self._pending:     set[Path] = set()
+        self._pending:     set[Path]                 = set()
+        self._futures:     dict[Path, Future]        = {}
         self._lock = threading.Lock()
-        self._pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="img-load")
+        self._pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="img-load")
 
         # Detect screen resolution once on the main thread.
         self._screen_max: tuple[int, int] = _detect_screen_max()
 
     # ── public API ────────────────────────────────────────────────────────────
 
-    def preload_around(self, pos: int, image_list: list[Path]) -> None:
-        """Schedule background loading prioritising single-keypress destinations."""
+    def preload_around(self, pos: int, image_list: list[Path],
+                       ahead: Optional[int] = None,
+                       behind: Optional[int] = None) -> None:
+        """Schedule background loading, prioritising single-keypress destinations.
+
+        Does NOT cancel existing futures — it only submits work that is not
+        already in-flight.  This keeps previously accumulated cache warm
+        during steady-state navigation.
+        """
         n = len(image_list)
         if not n:
             return
+        look_ahead  = ahead  if ahead  is not None else self.preload_ahead
+        look_behind = behind if behind is not None else self.preload_behind
 
-        hot    = [pos - 1, pos + 1, pos - PAGE_STEP, pos + PAGE_STEP]
-        lo, hi = max(0, pos - self.preload_behind), min(n - 1, pos + self.preload_ahead)
+        lo = max(0, pos - look_behind)
+        hi = min(n - 1, pos + look_ahead)
+
+        # Priority order: immediate neighbours and page-jump destinations first,
+        # then the rest of the window outward from centre.
+        hot = [pos - 1, pos + 1, pos - PAGE_STEP, pos + PAGE_STEP]
         window: list[int] = []
         l, r = pos - 1, pos + 1
         while l >= lo or r <= hi:
@@ -76,10 +100,48 @@ class ImageCache:
             for i in hot + window:
                 if 0 <= i < n and i not in seen:
                     seen.add(i)
-                    path = image_list[i]
-                    if path not in self._cache and path not in self._pending:
-                        self._pending.add(path)
-                        self._pool.submit(self._bg_load, path)
+                    self._submit(image_list[i])
+
+    def preload_directional(self, pos: int, image_list: list[Path],
+                            direction: int, multiplier: int) -> None:
+        """Aggressive directional preload for held-key acceleration.
+
+        Submit window: multiplier × PAGE_STEP in the direction of travel,
+        PAGE_STEP in the opposite direction.
+
+        Cancel window: 2 × multiplier × PAGE_STEP on BOTH sides — wide enough
+        that images loaded during a forward run are still cached when the user
+        reverses direction, but stale jobs from much earlier are freed.
+        """
+        n = len(image_list)
+        if not n or direction == 0:
+            return
+
+        look  = multiplier * PAGE_STEP          # submit reach in travel dir
+        slack = max(PAGE_STEP, look)            # submit reach in reverse dir
+
+        if direction > 0:
+            submit_lo = max(0, pos - slack)
+            submit_hi = min(n - 1, pos + look)
+            ordered = list(range(pos + 1, submit_hi + 1)) \
+                    + list(range(submit_lo, pos))[::-1]
+        else:
+            submit_lo = max(0, pos - look)
+            submit_hi = min(n - 1, pos + slack)
+            ordered = list(range(pos - 1, submit_lo - 1, -1)) \
+                    + list(range(submit_hi, pos, -1))
+
+        # Cancel window is 2× look on each side — generous to preserve
+        # images that may be needed on reversal.
+        cancel_margin = max(look * 2, PAGE_STEP * 4)
+        cancel_lo = max(0, pos - cancel_margin)
+        cancel_hi = min(n - 1, pos + cancel_margin)
+
+        with self._lock:
+            self._cancel_outside(cancel_lo, cancel_hi, image_list)
+            for i in ordered:
+                if 0 <= i < n:
+                    self._submit(image_list[i])
 
     def get(self, path: Path) -> Optional[QImage]:
         with self._lock:
@@ -97,7 +159,7 @@ class ImageCache:
         return None
 
     def get_or_load(self, path: Path) -> QImage:
-        """Synchronous fallback for cache misses (should be rare)."""
+        """Synchronous fallback for cache misses (should be rare in single view)."""
         img = self.get(path)
         if img is not None:
             return img
@@ -118,6 +180,9 @@ class ImageCache:
         with self._lock:
             self._cache.pop(path, None)
             self._thumb_cache.pop(path, None)
+            fut = self._futures.pop(path, None)
+            if fut is not None:
+                fut.cancel()
             self._pending.discard(path)
 
     def rename(self, old_path: Path, new_path: Path) -> None:
@@ -130,25 +195,57 @@ class ImageCache:
                 thumb = self._thumb_cache.pop(old_path)
                 self._thumb_cache[new_path] = thumb
                 self._thumb_cache.move_to_end(new_path)
+            if old_path in self._futures:
+                self._futures[new_path] = self._futures.pop(old_path)
+            if old_path in self._pending:
+                self._pending.discard(old_path)
+                self._pending.add(new_path)
 
     def shutdown(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     # ── internals ─────────────────────────────────────────────────────────────
 
+    def _submit(self, path: Path) -> None:
+        """Submit *path* for background loading if not already cached/pending."""
+        if path in self._cache or path in self._pending:
+            return
+        self._pending.add(path)
+        fut = self._pool.submit(self._bg_load, path)
+        self._futures[path] = fut
+
+    def _cancel_outside(self, lo: int, hi: int, image_list: list[Path]) -> None:
+        """Cancel queued futures for images outside the index range [lo, hi].
+
+        Only cancels futures that have not started yet.
+        """
+        keep = {image_list[i] for i in range(lo, hi + 1)
+                if 0 <= i < len(image_list)}
+        stale = [p for p in list(self._pending) if p not in keep]
+        for path in stale:
+            fut = self._futures.pop(path, None)
+            if fut is not None and fut.cancel():
+                self._pending.discard(path)
+            # If already running: leave _pending; _bg_load will clean it up.
+
     def _bg_load(self, path: Path) -> None:
         img   = _load_at_screen_res(path, self._screen_max)
-        thumb = _make_thumb(img)        # done on background thread — QImage is safe
+        thumb = _make_thumb(img)        # QImage.scaled() is thread-safe
         with self._lock:
             self._pending.discard(path)
+            self._futures.pop(path, None)
             self._put(path, img, thumb)
 
     def _put(self, path: Path, img: QImage, thumb: QImage) -> None:
-        for cache, item in ((self._cache, img), (self._thumb_cache, thumb)):
-            cache[path] = item
-            cache.move_to_end(path)
-            while len(cache) > self.MAX_SIZE:
-                cache.popitem(last=False)
+        self._cache[path] = img
+        self._cache.move_to_end(path)
+        while len(self._cache) > self.MAX_SIZE_FULL:
+            self._cache.popitem(last=False)
+
+        self._thumb_cache[path] = thumb
+        self._thumb_cache.move_to_end(path)
+        while len(self._thumb_cache) > self.MAX_SIZE_THUMB:
+            self._thumb_cache.popitem(last=False)
 
 
 # ── module-level helpers ──────────────────────────────────────────────────────
@@ -167,11 +264,7 @@ def _detect_screen_max() -> tuple[int, int]:
 
 
 def _load_at_screen_res(path: Path, screen_max: tuple[int, int]) -> QImage:
-    """Decode image, scaling down to screen resolution if larger.
-
-    QImageReader.setScaledSize() uses JPEG DCT subsampling — decoding at
-    half or quarter resolution is built into libjpeg and essentially free.
-    """
+    """Decode image, scaling down to screen resolution if larger."""
     reader = QImageReader(str(path))
     reader.setAutoTransform(True)
     src = reader.size()
@@ -189,11 +282,7 @@ def _load_at_screen_res(path: Path, screen_max: tuple[int, int]) -> QImage:
 
 
 def _make_thumb(img: QImage) -> QImage:
-    """Scale *img* to at most THUMB_LONG_SIDE pixels on the long side.
-
-    QImage.scaled() is thread-safe; QPixmap is not — this runs on
-    background threads.
-    """
+    """Scale *img* to at most THUMB_LONG_SIDE pixels on the long side."""
     w, h = img.width(), img.height()
     if max(w, h) <= THUMB_LONG_SIDE:
         return img

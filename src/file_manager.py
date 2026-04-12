@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 from .image_index import format_filename, parse_filename
+
+# Matches the standard timestamp prefix: YYYYMMDD-HHMM or YYYYMMDD-HHMMSS.
+TIMESTAMP_RE = re.compile(r"^\d{8}-\d{4,6}")
 
 
 class FileManager:
@@ -33,40 +38,44 @@ class FileManager:
         category: str,
         caption: Optional[str] = None,
     ) -> Path:
-        """Rename *path* to include *category* (and optional *caption*).
+        """Toggle *category* on/off; preserve other categories and caption.
 
-        If *category* is already set on the file:
-          - Same key → remove category (and caption).
-          - Different key → replace category, keep existing caption unless *caption* is given.
+        - If *category* is not yet on the file: add it.
+        - If *category* is already on the file and no new *caption* supplied:
+          remove it.  If it was the only category, the caption is also cleared.
+        - If a new *caption* is supplied: add *category* (if absent) and set
+          the caption regardless.
         Returns the new path (may equal *path* if nothing changed).
         """
-        base, existing_cat, existing_caption = parse_filename(path.stem, self.known_categories)
+        base, existing_cats, existing_caption = parse_filename(path.stem, self.known_categories)
 
-        if existing_cat == category and caption is None:
-            # Toggle off
-            new_stem = base
+        if category in existing_cats and caption is None:
+            new_cats = existing_cats - {category}
+            # Drop caption when last category is removed
+            effective_caption = existing_caption if new_cats else None
         else:
-            # Assign / change; preserve caption unless explicitly overriding
+            new_cats = existing_cats | {category}
             effective_caption = caption if caption is not None else existing_caption
-            new_stem = format_filename(base, category, effective_caption)
 
+        new_stem = format_filename(base, new_cats, effective_caption)
         return self._rename_stem(path, new_stem)
 
     def set_caption(self, path: Path, caption: Optional[str]) -> Path:
-        """Change the caption without touching the category.
-
-        Silently does nothing if no category is set (caption requires category).
-        """
-        base, cat, _ = parse_filename(path.stem, self.known_categories)
-        if not cat:
-            return path
-        new_stem = format_filename(base, cat, caption or None)
+        """Change the caption without touching categories."""
+        base, cats, _ = parse_filename(path.stem, self.known_categories)
+        new_stem = format_filename(base, cats, caption or None)
         return self._rename_stem(path, new_stem)
 
     def remove_category(self, path: Path) -> Path:
-        """Strip category and caption from *path*."""
+        """Strip all categories and caption from *path*."""
         base, _, _ = parse_filename(path.stem, self.known_categories)
         return self._rename_stem(path, base)
+
+    def rename_base(self, path: Path, new_base: str) -> Path:
+        """Change the base name, preserving category and caption."""
+        _, cat, caption = parse_filename(path.stem, self.known_categories)
+        new_stem = format_filename(new_base, cat, caption)
+        return self._rename_stem(path, new_stem)
 
     # ── deletion ─────────────────────────────────────────────────────────────
 
@@ -118,3 +127,33 @@ class FileManager:
         if len(self._undo_stack) > self.UNDO_LIMIT:
             self._undo_stack.pop(0)
         return new_path
+
+
+# ── EXIF / mtime timestamp ────────────────────────────────────────────────────
+
+def get_image_timestamp(path: Path) -> str:
+    """Return 'YYYYMMDD-HHMMSS' from EXIF DateTimeOriginal, or file mtime."""
+    # Try EXIF (JPEG / TIFF).
+    try:
+        import piexif  # type: ignore[import-untyped]
+        data = piexif.load(str(path))
+        for ifd_name, tag in (
+            ("Exif", piexif.ExifIFD.DateTimeOriginal),
+            ("0th",  piexif.ImageIFD.DateTime),
+        ):
+            if ifd_name in data and tag in data[ifd_name]:
+                raw = data[ifd_name][tag]
+                if isinstance(raw, bytes):
+                    raw = raw.decode("ascii", errors="ignore")
+                m = re.match(r"(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})", raw)
+                if m:
+                    return (f"{m.group(1)}{m.group(2)}{m.group(3)}"
+                            f"-{m.group(4)}{m.group(5)}{m.group(6)}")
+    except Exception:
+        pass
+    # Fall back to file modification time.
+    try:
+        dt = datetime.fromtimestamp(path.stat().st_mtime)
+        return dt.strftime("%Y%m%d-%H%M%S")
+    except Exception:
+        return datetime.now().strftime("%Y%m%d-%H%M%S")
