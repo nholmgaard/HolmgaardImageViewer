@@ -41,6 +41,7 @@ class GridView(QWidget):
         self._cols = cols
         self._rows = rows
         self._status_text = ""
+        self._rect_cache: Optional[tuple] = None   # (key, list[QRect])
         self._reset_slots()
 
     # ── grid size ─────────────────────────────────────────────────────────────
@@ -182,19 +183,25 @@ class GridView(QWidget):
         self._marked: set[int] = set()
 
     def _scale(self, slot: int, image: Optional[QImage]) -> Optional[QPixmap]:
-        """Pre-scale *image* to fit its cell.  Called once per slot update."""
+        """Pre-scale *image* to fit its cell.  Called once per slot update.
+
+        Scale the QImage on CPU first (cheap), then convert the small result
+        to a QPixmap (GPU upload).  This avoids uploading a full-resolution
+        pixmap (~2.8 MB) only to scale it down afterward.
+        """
         if image is None or image.isNull():
             return None
         rects = self._cell_rects()
         if slot >= len(rects):
             return None
         r = rects[slot]
-        return QPixmap.fromImage(image).scaled(
+        scaled = image.scaled(
             r.width(),
             r.height() - _LABEL_H,
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
+        return QPixmap.fromImage(scaled)
 
     def _draw_cell(self, painter: QPainter, slot: int, rect: QRect) -> None:
         path = self._paths[slot]
@@ -263,12 +270,65 @@ class GridView(QWidget):
                 return slot
         return None
 
+    def shift_rows(self, delta: int,
+                   new_items: list[tuple[Optional[QImage], Optional[Path]]]) -> None:
+        """Shift slot content by *delta* rows and fill the newly revealed slots.
+
+        delta > 0  grid scrolled down — existing content shifts up, new row
+                   appears at the bottom.
+        delta < 0  grid scrolled up — existing content shifts down, new row
+                   appears at the top.
+
+        *new_items* is a list of (image, path) for each revealed slot in
+        natural slot order (left-to-right).
+
+        All cells in a uniform grid have the same pixel dimensions, so a
+        pixmap scaled for slot *i* is valid for any other slot after the
+        shift — no re-scaling needed for the carried-over rows.
+        """
+        cols    = self._cols
+        cc      = self.cell_count
+        n_shift = abs(delta) * cols
+
+        if delta > 0:
+            # Shift existing content toward lower slot indices (scroll down).
+            for i in range(cc - n_shift):
+                self._images[i]  = self._images[i + n_shift]
+                self._paths[i]   = self._paths[i + n_shift]
+                self._pixmaps[i] = self._pixmaps[i + n_shift]
+            # Fill newly revealed slots at the bottom.
+            for j, (img, path) in enumerate(new_items):
+                slot = cc - n_shift + j
+                self._images[slot]  = img
+                self._paths[slot]   = path
+                self._pixmaps[slot] = self._scale(slot, img)
+        else:
+            # Shift existing content toward higher slot indices (scroll up).
+            for i in range(cc - 1, n_shift - 1, -1):
+                self._images[i]  = self._images[i - n_shift]
+                self._paths[i]   = self._paths[i - n_shift]
+                self._pixmaps[i] = self._pixmaps[i - n_shift]
+            # Fill newly revealed slots at the top.
+            for j, (img, path) in enumerate(new_items):
+                slot = j
+                self._images[slot]  = img
+                self._paths[slot]   = path
+                self._pixmaps[slot] = self._scale(slot, img)
+
+        self.update()
+
     def _cell_rects(self) -> list[QRect]:
+        # Cache is keyed on (width, height, cols, rows) so it is automatically
+        # invalidated by resizeEvent or set_grid_size — no explicit flush needed.
+        key = (self.width(), self.height(), self._cols, self._rows)
+        if self._rect_cache is not None and self._rect_cache[0] == key:
+            return self._rect_cache[1]
+
         w, h = self.width(), self.height()
         top = _STATUS_H  # reserve space for the status bar
         cw = max(1, (w - _PAD * (self._cols + 1)) // self._cols)
         ch = max(1, (h - top - _PAD * (self._rows + 1)) // self._rows)
-        return [
+        rects = [
             QRect(
                 _PAD + col * (cw + _PAD),
                 top + _PAD + row * (ch + _PAD),
@@ -277,3 +337,5 @@ class GridView(QWidget):
             for row in range(self._rows)
             for col in range(self._cols)
         ]
+        self._rect_cache = (key, rects)
+        return rects

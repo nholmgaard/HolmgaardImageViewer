@@ -201,6 +201,60 @@ class ViewerWindow(QMainWindow):
         if any_missing:
             QTimer.singleShot(80, self._grid_poll)
 
+    def _grid_scroll_partial(self, delta_rows: int) -> None:
+        """Shift the grid by exactly one row using GridView.shift_rows().
+
+        Only the single newly revealed row (cols cells) is scaled on the main
+        thread.  The other rows × cols pixmaps are reused as-is — all cells in
+        a uniform grid have identical dimensions so shifting is valid.
+
+        delta_rows > 0  scrolled down; new row appears at the bottom.
+        delta_rows < 0  scrolled up;   new row appears at the top.
+
+        self._grid_offset and self._pos must already be updated by the caller.
+        """
+        cols = self._grid.cols
+        cc   = self._grid.cell_count
+        n    = len(self.index.display)
+
+        if delta_rows > 0:
+            # Collect images for the new bottom row (slots cc-cols .. cc-1).
+            new_items: list[tuple] = []
+            for j in range(cols):
+                di = self._grid_offset + (cc - cols) + j
+                if di < n:
+                    path = self.index[di]
+                    img  = self.cache.get_thumb(path)
+                    new_items.append((img, path))
+                else:
+                    new_items.append((None, None))
+        else:
+            # Collect images for the new top row (slots 0 .. cols-1).
+            new_items = []
+            for j in range(cols):
+                di = self._grid_offset + j
+                if di < n:
+                    path = self.index[di]
+                    img  = self.cache.get_thumb(path)
+                    new_items.append((img, path))
+                else:
+                    new_items.append((None, None))
+
+        self._grid.shift_rows(delta_rows, new_items)
+
+        sel = max(0, min(cc - 1, self._pos - self._grid_offset))
+        self._grid.set_selection(sel)
+
+        ahead = max(self.cache.preload_ahead, cc * 2)
+        self.cache.preload_around(self._pos, self.index.display,
+                                  ahead=ahead,
+                                  behind=max(self.cache.preload_behind, cc))
+        self._grid.set_status(self._pos + 1, n, self.index.is_filtered)
+
+        # Schedule a poll only if the new row has cells still loading.
+        if any(img is None and path is not None for img, path in new_items):
+            QTimer.singleShot(80, self._grid_poll)
+
     def _grid_poll(self) -> None:
         """Called ~80 ms after a non-blocking refresh; fills in any cells that
         have since been loaded by background threads."""
@@ -583,7 +637,7 @@ class ViewerWindow(QMainWindow):
                     self._grid_offset = min(self._grid_offset + cols, max(0, n - cc))
                     new_sel = (rows - 1) * cols
                     self._pos = min(n - 1, self._grid_offset + new_sel)
-                    self._refresh_grid()
+                    self._grid_scroll_partial(1)
 
         elif dcol == -1:
             if col > 0:
@@ -601,7 +655,7 @@ class ViewerWindow(QMainWindow):
                     self._grid_offset -= cols
                     new_sel = cols - 1
                     self._pos = self._grid_offset + new_sel
-                    self._refresh_grid()
+                    self._grid_scroll_partial(-1)
 
         elif drow == -1:
             if row > 0:
@@ -613,7 +667,7 @@ class ViewerWindow(QMainWindow):
                 if self._grid_offset >= cols:
                     self._grid_offset -= cols
                     self._pos = self._grid_offset + sel
-                    self._refresh_grid()
+                    self._grid_scroll_partial(-1)
 
         elif drow == 1:
             if row < rows - 1:
@@ -625,7 +679,7 @@ class ViewerWindow(QMainWindow):
                 if self._grid_offset + sel + 1 < n:
                     self._grid_offset = min(self._grid_offset + cols, max(0, n - cc))
                     self._pos = min(n - 1, self._grid_offset + sel)
-                    self._refresh_grid()
+                    self._grid_scroll_partial(1)
 
     # ── keyboard handling ─────────────────────────────────────────────────────
 
