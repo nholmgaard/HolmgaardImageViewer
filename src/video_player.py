@@ -12,11 +12,25 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QSlider,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
 
 _BAR_H = 44   # height of the controls bar
+
+
+class _SeekSlider(QSlider):
+    """Seek bar that jumps directly to the clicked position."""
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            val = QStyle.sliderValueFromPosition(
+                self.minimum(), self.maximum(),
+                event.pos().x(), self.width(),
+            )
+            self.setValue(val)
+        super().mousePressEvent(event)
 
 
 def _fmt_ms(ms: int) -> str:
@@ -55,7 +69,7 @@ class VideoPlayer(QWidget):
         self._player.setVideoOutput(self._video)
 
         # ── controls bar ──────────────────────────────────────────────────
-        self._seek = QSlider(Qt.Orientation.Horizontal)
+        self._seek = _SeekSlider(Qt.Orientation.Horizontal)
         self._seek.setRange(0, 0)
         self._seek.setStyleSheet(
             "QSlider::groove:horizontal{height:4px;background:#555;}"
@@ -113,7 +127,7 @@ class VideoPlayer(QWidget):
             event.accept()
             return
 
-        if key in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self._toggle()
             event.accept()
             return
