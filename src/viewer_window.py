@@ -654,7 +654,7 @@ class ViewerWindow(QMainWindow):
             predicates.append(_inc_cap)
         if pat:
             def _inc_pat(p: Path, _p: str = pat) -> bool:
-                return _p in p.name
+                return _p in self.index.rel(p)
             predicates.append(_inc_pat)
 
         # ── exclude predicates (independent) ─────────────────────────────
@@ -676,7 +676,7 @@ class ViewerWindow(QMainWindow):
 
         if exclude_pat:
             def _exc_pat(p: Path, _e: str = exclude_pat) -> bool:
-                return _e not in p.name
+                return _e not in self.index.rel(p)
             predicates.append(_exc_pat)
 
         if not predicates:

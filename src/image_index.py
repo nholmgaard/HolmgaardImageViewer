@@ -41,6 +41,8 @@ class ImageIndex:
         self._display_cache: Optional[list[Path]] = None
         # Private exclusion — applied at scan time, never visible in totals
         self._private_func: Optional[Callable[[Path], bool]] = None
+        # Root directory used for scan (set by scan())
+        self._root: Optional[Path] = None
 
     # ── private exclusion (permanent, invisible) ──────────────────────────────
 
@@ -78,12 +80,28 @@ class ImageIndex:
 
     # ── building the index ────────────────────────────────────────────────────
 
+    def rel(self, path: Path) -> str:
+        """Return the path as a string relative to the scan root, using '/' separators.
+
+        Used for pattern matching so searches can span directory names as well
+        as filenames (e.g. ``2022`` matches every file under the 2022 folder).
+        Falls back to the bare filename if the root is unknown or the path is
+        outside it.
+        """
+        if self._root is not None:
+            try:
+                return path.relative_to(self._root).as_posix()
+            except ValueError:
+                pass
+        return path.name
+
     def scan(self, root: Path) -> None:
         """Scan *root* for all non-hidden subdirectories, sorted by name.
 
         Any directory structure is supported; year folders (2024, 2025 …) work
         naturally because they sort in chronological order lexicographically.
         """
+        self._root = root
         paths: list[Path] = []
         dates: list[tuple[int, int, int]] = []
 
@@ -160,7 +178,7 @@ class ImageIndex:
         self.set_filter(_match)
 
     def filter_by_pattern(self, pattern: str) -> None:
-        self.set_filter(lambda p, _p=pattern: _p in p.name)
+        self.set_filter(lambda p, _p=pattern: _p in self.rel(p))
 
     # ── navigation helpers ────────────────────────────────────────────────────
 
