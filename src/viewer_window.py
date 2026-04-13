@@ -515,6 +515,11 @@ class ViewerWindow(QMainWindow):
             return
         self.cache.invalidate(path)
         self.index.delete(path)
+        # For videos, atomically delete companion thumbnails
+        if is_video(path):
+            for comp in self.file_mgr.delete_video_companions(path, permanent=permanent):
+                self.cache.invalidate(comp)
+                self.index.delete(comp)   # no-op if correct companion (not in index)
         self._pos = min(self._pos, max(0, len(self.index) - 1))
         self._show_current()
         self.cache.preload_around(self._pos, self.index.display)
@@ -544,6 +549,10 @@ class ViewerWindow(QMainWindow):
                     self.file_mgr.delete(p)
                 self.cache.invalidate(p)
                 self.index.delete(p)
+                if is_video(p):
+                    for comp in self.file_mgr.delete_video_companions(p, permanent=permanent):
+                        self.cache.invalidate(comp)
+                        self.index.delete(comp)
             except Exception:
                 pass
 
@@ -988,6 +997,18 @@ class ViewerWindow(QMainWindow):
                     step = cc * self._accel_multiplier(key, event)
                     self._grid_offset = max(0, self._grid_offset - step)
                     self._pos = self._grid_offset
+                    self._refresh_grid()
+                    return
+                if key == Qt.Key.Key_End:
+                    n = len(self.index)
+                    cc = self._grid.cell_count
+                    self._pos = max(0, n - 1)
+                    self._grid_offset = max(0, n - cc)
+                    self._refresh_grid()
+                    return
+                if key == Qt.Key.Key_Home:
+                    self._pos = 0
+                    self._grid_offset = 0
                     self._refresh_grid()
                     return
             if shift and key == Qt.Key.Key_Delete:

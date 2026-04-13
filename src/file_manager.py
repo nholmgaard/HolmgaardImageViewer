@@ -139,6 +139,35 @@ class FileManager:
         """Permanently delete *path* with no recovery."""
         path.unlink(missing_ok=True)
 
+    def delete_video_companions(self, video_path: Path, permanent: bool = False) -> list[Path]:
+        """Delete all companion images for a video, atomically with the video deletion.
+
+        Handles both:
+        - The correct companion thumbnail (``foo.mp4.jpg``) — not in the index.
+        - A mistakenly named thumbnail (``foo.jpg``, same stem) — may be in the index.
+
+        Returns the paths of all deleted companions so callers can evict them
+        from the cache and index (``index.delete`` is a safe no-op for paths not
+        in the index, so callers can pass both types unconditionally).
+        """
+        deleted: list[Path] = []
+        candidates = [
+            self._find_companion_thumbnail(video_path),
+            self._find_mistaken_thumbnail(video_path),
+        ]
+        for comp in candidates:
+            if comp is None:
+                continue
+            try:
+                if permanent:
+                    self.delete_permanent(comp)
+                else:
+                    self.delete(comp)
+                deleted.append(comp)
+            except Exception:
+                pass  # best-effort; log errors via caller if needed
+        return deleted
+
     # ── undo ─────────────────────────────────────────────────────────────────
 
     def undo(self) -> Optional[tuple[Path, Path]]:
