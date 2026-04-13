@@ -127,7 +127,7 @@ class ViewerWindow(QMainWindow):
 
     def _scan_and_restore(self, root: Path) -> None:
         self.index.set_private_exclude(self.settings.private_exclude_patterns)
-        self.index.scan(root)
+        self.index.scan(root, self.file_mgr.known_categories)
         self._apply_saved_filter()
         action_log.log("SCAN", f"{root}  total={len(self.index._all)}  shown={len(self.index)}")
 
