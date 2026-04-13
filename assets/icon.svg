@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <!-- Background gradient: warm photo-amber -->
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2C3E50"/>
+      <stop offset="100%" stop-color="#1a2533"/>
+    </linearGradient>
+    <!-- Photo warm glow -->
+    <linearGradient id="photo_grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F5DEB3"/>
+      <stop offset="100%" stop-color="#DEB887"/>
+    </linearGradient>
+    <!-- Accent gold -->
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F39C12"/>
+      <stop offset="100%" stop-color="#E67E22"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000" flood-opacity="0.4"/>
+    </filter>
+    <filter id="inner_glow">
+      <feGaussianBlur stdDeviation="2" result="blur"/>
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+  </defs>
+
+  <!-- Rounded square background -->
+  <rect width="256" height="256" rx="44" ry="44" fill="url(#bg)"/>
+
+  <!-- Subtle grid lines in background -->
+  <line x1="128" y1="32" x2="128" y2="224" stroke="#ffffff" stroke-width="0.5" stroke-opacity="0.05"/>
+  <line x1="32" y1="128" x2="224" y2="128" stroke="#ffffff" stroke-width="0.5" stroke-opacity="0.05"/>
+
+  <!-- Main photo frame (large, centered, slight tilt) -->
+  <g transform="translate(128,118) rotate(-4) translate(-52,-52)">
+    <!-- Photo shadow -->
+    <rect x="4" y="6" width="104" height="86" rx="4" fill="#000" fill-opacity="0.35"/>
+    <!-- Photo white border -->
+    <rect width="104" height="86" rx="4" fill="#fff"/>
+    <!-- Photo image area -->
+    <rect x="6" y="6" width="92" height="64" rx="2" fill="url(#photo_grad)"/>
+    <!-- Landscape in photo: sky -->
+    <rect x="6" y="6" width="92" height="30" rx="2" fill="#87CEEB"/>
+    <!-- Sun -->
+    <circle cx="80" cy="22" r="8" fill="#FFD700" fill-opacity="0.9"/>
+    <!-- Hills -->
+    <ellipse cx="30" cy="70" rx="32" ry="20" fill="#5D8A3C"/>
+    <ellipse cx="75" cy="70" rx="28" ry="16" fill="#4A7A2F"/>
+    <!-- Photo caption line -->
+    <rect x="18" y="76" width="68" height="4" rx="2" fill="#ccc"/>
+  </g>
+
+  <!-- Second photo (behind, peeking top-right) -->
+  <g transform="translate(152,94) rotate(8) translate(-40,-34)">
+    <rect x="3" y="4" width="80" height="66" rx="4" fill="#000" fill-opacity="0.25"/>
+    <rect width="80" height="66" rx="4" fill="#fff"/>
+    <rect x="5" y="5" width="70" height="48" rx="2" fill="#B8D4E8"/>
+    <!-- Simple landscape in second photo -->
+    <rect x="5" y="5" width="70" height="22" rx="2" fill="#A8C8E0"/>
+    <ellipse cx="22" cy="53" rx="20" ry="14" fill="#6B9B4A"/>
+    <ellipse cx="56" cy="53" rx="18" ry="12" fill="#557A3A"/>
+    <rect x="14" y="58" width="52" height="3" rx="1.5" fill="#ddd"/>
+  </g>
+
+  <!-- Grid view icon (bottom-left corner) — 2x2 grid of tiny thumbnails -->
+  <g transform="translate(34, 172)">
+    <rect width="50" height="50" rx="8" fill="#000" fill-opacity="0.35"/>
+    <rect width="50" height="50" rx="8" fill="#fff" fill-opacity="0.08" stroke="#fff" stroke-width="1" stroke-opacity="0.2"/>
+    <!-- 2x2 grid cells -->
+    <rect x="5"  y="5"  width="17" height="17" rx="2" fill="url(#accent)" fill-opacity="0.85"/>
+    <rect x="28" y="5"  width="17" height="17" rx="2" fill="#78C0E0" fill-opacity="0.85"/>
+    <rect x="5"  y="28" width="17" height="17" rx="2" fill="#90C97A" fill-opacity="0.85"/>
+    <rect x="28" y="28" width="17" height="17" rx="2" fill="#E08090" fill-opacity="0.85"/>
+  </g>
+
+  <!-- "H" monogram badge (bottom-right) -->
+  <g transform="translate(176, 176)">
+    <circle r="34" fill="url(#accent)" filter="url(#shadow)"/>
+    <circle r="34" fill="none" stroke="#fff" stroke-width="2" stroke-opacity="0.25"/>
+    <!-- Letter H -->
+    <text x="0" y="0"
+          font-family="Georgia, 'Times New Roman', serif"
+          font-size="38"
+          font-weight="bold"
+          fill="#fff"
+          text-anchor="middle"
+          dominant-baseline="central"
+          letter-spacing="-1">H</text>
+  </g>
+</svg>
