@@ -500,6 +500,7 @@ EDITING
   Ctrl+G            Go to date…
   F                 Filter by category / filename pattern / exclude pattern
   I                 Toggle info overlay
+  X                 EXIF overlay: GPS map + camera metadata
 
 GRID VIEW  (2×2 / 3×3 / 4×4 / 5×5)
   Arrow keys        Move selection (scrolls at edges)

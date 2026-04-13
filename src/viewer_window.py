@@ -28,6 +28,7 @@ from .image_index import (
     CAPTION_FILTER_KEY, DUPLICATE_FILTER_KEY, ImageIndex, VIDEO_FILTER_KEY,
     format_filename, is_video, parse_filename,
 )
+from .exif_overlay import ExifOverlay
 from .settings_manager import SettingsManager
 from .single_view import SingleView
 from .video_player import VideoPlayer
@@ -93,6 +94,8 @@ class ViewerWindow(QMainWindow):
 
         self._grid.selection_confirmed.connect(self._on_grid_confirmed)
         self._grid.cell_clicked.connect(self._on_grid_cell_clicked)
+
+        self._exif_overlay = ExifOverlay(self)
 
         # Auto-save position every 30 s so progress survives a crash
         self._autosave = QTimer(self)
@@ -1109,6 +1112,11 @@ class ViewerWindow(QMainWindow):
                 self.settings.show_overlay = not self.settings.show_overlay
                 self._single.set_overlay_visible(self.settings.show_overlay)
                 return
+            if key == Qt.Key.Key_X:
+                path = self.index.display[self._pos] if self.index.display else None
+                self._exif_overlay.toggle(path)
+                action_log.log("EXIF_OVERLAY", "toggle")
+                return
             # Category keys
             if Qt.Key.Key_A <= key <= Qt.Key.Key_Z:
                 char = chr(key)
@@ -1262,6 +1270,11 @@ class ViewerWindow(QMainWindow):
         if self.index.display and 0 <= self._pos < len(self.index):
             self.settings.last_image_path = str(self.index[self._pos])
         self.settings.save()
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        if self._exif_overlay.isVisible():
+            self._exif_overlay._fit_to_parent()
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         self._save_position()

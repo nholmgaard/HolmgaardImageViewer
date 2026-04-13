@@ -275,23 +275,42 @@ class ImageIndex:
         return d
 
     def stem_siblings(self, path: Path) -> list[Path]:
-        """Return every other path in the total pool that shares *path*'s normalised stem."""
+        """Return paths that share *path*'s normalised stem **and** file size.
+
+        File-size equality is the final gate: two files with the same stem but
+        different byte counts are not the same image (one may have been cropped,
+        re-encoded, or have different EXIF metadata), so they are not reported
+        as duplicates.
+        """
         key = _normalise_stem(path.stem, self._known_categories, self._verbatim_stems)
-        return [p for p in self._stem_index.get(key, []) if p != path]
+        same_stem = [p for p in self._stem_index.get(key, []) if p != path]
+        if not same_stem:
+            return []
+        my_size = _safe_size(path)
+        if my_size < 0:
+            # Can't read size — fall back to stem-only match
+            return same_stem
+        return [p for p in same_stem if _safe_size(p) == my_size]
 
     def dedup_preferred_set(self) -> frozenset[Path]:
-        """One representative path per normalised-stem group.
+        """One representative path per (normalised-stem, file-size) group.
 
         Within each duplicate group the preferred path is chosen by:
         1. Shortest relative path string (fewest characters including directory).
         2. Longest stem (tiebreaker — more metadata such as categories/caption).
 
-        Singletons are always included unchanged.
+        Singletons are always included unchanged.  Files that share a stem but
+        differ in size are treated as separate groups (not the same image).
         """
         preferred: set[Path] = set()
         for group in self._stem_index.values():
-            best = min(group, key=lambda p: (len(self.rel(p)), -len(p.stem)))
-            preferred.add(best)
+            # Sub-group by file size: different sizes → independent images
+            size_groups: dict[int, list[Path]] = {}
+            for p in group:
+                size_groups.setdefault(_safe_size(p), []).append(p)
+            for grp in size_groups.values():
+                best = min(grp, key=lambda p: (len(self.rel(p)), -len(p.stem)))
+                preferred.add(best)
         return frozenset(preferred)
 
     # ── mutation (called after file operations) ───────────────────────────────
@@ -404,6 +423,14 @@ def format_filename(base: str, categories: set[str], caption: Optional[str]) -> 
     if caption:
         return f"{base} {cats_str} {caption}"
     return f"{base} {cats_str}"
+
+
+def _safe_size(path: Path) -> int:
+    """Return *path*'s file size in bytes, or -1 if the stat fails."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return -1
 
 
 # ── internal helpers ──────────────────────────────────────────────────────────
