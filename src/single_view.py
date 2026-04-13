@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QWidget
 class SingleView(QWidget):
     """Renders one image scaled to fill the widget, with an overlay at the bottom."""
 
-    OVERLAY_HEIGHT = 44  # px
+    _LINE_H = 44   # height of one overlay line (px)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -25,6 +25,12 @@ class SingleView(QWidget):
         self._error_text = ""
         self._path_text = ""
         self._is_video = False
+        self._duplicate_text = ""   # "Also in …" when a stem sibling exists
+
+    @property
+    def OVERLAY_HEIGHT(self) -> int:
+        """Total overlay height in pixels (expands to two lines when a duplicate is shown)."""
+        return self._LINE_H * (2 if self._duplicate_text else 1)
 
     # ── public API ────────────────────────────────────────────────────────────
 
@@ -52,6 +58,11 @@ class SingleView(QWidget):
 
     def set_video(self, is_video: bool) -> None:
         self._is_video = is_video
+        self.update()
+
+    def set_duplicate(self, text: str) -> None:
+        """Set (or clear) the stem-duplicate notice shown on the second overlay line."""
+        self._duplicate_text = text
         self.update()
 
     # ── painting ──────────────────────────────────────────────────────────────
@@ -90,33 +101,46 @@ class SingleView(QWidget):
         painter.end()
 
     def _draw_overlay(self, painter: QPainter, w: int, h: int) -> None:
-        oh = self.OVERLAY_HEIGHT
+        lh = self._LINE_H
+        oh = self.OVERLAY_HEIGHT   # 1× or 2× lh
         oy = h - oh
         # Semi-transparent dark bar
         painter.fillRect(0, oy, w, oh, QColor(0, 0, 0, 180))
         painter.setFont(QFont("monospace", 12))
 
-        # Left: filename / position / categories
+        # Line 1 left: filename / position / categories
         painter.setPen(QColor(230, 230, 230))
         painter.drawText(
-            QRect(12, oy, w - 24, oh),
+            QRect(12, oy, w - 24, lh),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
             self._overlay_text,
         )
 
-        # Right: parent directory, elided from the left if too long
+        # Line 1 right: parent directory, elided from the left if too long
         if self._path_text:
             fm = painter.fontMetrics()
-            # Reserve space so it doesn't collide with left text
             max_w = w // 2
             text = fm.elidedText(
                 self._path_text, Qt.TextElideMode.ElideLeft, max_w - 8
             )
             painter.setPen(QColor(160, 160, 160))
             painter.drawText(
-                QRect(w // 2, oy, w // 2 - 12, oh),
+                QRect(w // 2, oy, w // 2 - 12, lh),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                 text,
+            )
+
+        # Line 2: stem-duplicate notice (amber, right-aligned)
+        if self._duplicate_text:
+            fm = painter.fontMetrics()
+            dup = fm.elidedText(
+                self._duplicate_text, Qt.TextElideMode.ElideLeft, w - 24
+            )
+            painter.setPen(QColor(255, 170, 40))
+            painter.drawText(
+                QRect(12, oy + lh, w - 24, lh),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                dup,
             )
 
     def _draw_play_button(self, painter: QPainter, w: int, h: int) -> None:

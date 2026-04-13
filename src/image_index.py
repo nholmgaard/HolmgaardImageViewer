@@ -43,6 +43,8 @@ class ImageIndex:
         self._private_func: Optional[Callable[[Path], bool]] = None
         # Root directory used for scan (set by scan())
         self._root: Optional[Path] = None
+        # stem → [paths] across the whole unfiltered pool; for duplicate detection
+        self._stem_index: dict[str, list[Path]] = {}
 
     # ── private exclusion (permanent, invisible) ──────────────────────────────
 
@@ -134,6 +136,7 @@ class ImageIndex:
         self._all = paths
         self._dates = dates
         self._display_cache = None
+        self._build_stem_index()
 
     # ── display list (with optional filter) ───────────────────────────────────
 
@@ -201,6 +204,18 @@ class ImageIndex:
                 return disp_idx
         return max(0, len(display) - 1)
 
+    # ── stem-duplicate detection ──────────────────────────────────────────────
+
+    def _build_stem_index(self) -> None:
+        d: dict[str, list[Path]] = {}
+        for p in self._all:
+            d.setdefault(p.stem, []).append(p)
+        self._stem_index = d
+
+    def stem_siblings(self, path: Path) -> list[Path]:
+        """Return every other path in the total pool that shares *path*'s stem."""
+        return [p for p in self._stem_index.get(path.stem, []) if p != path]
+
     # ── mutation (called after file operations) ───────────────────────────────
 
     def rename(self, old_path: Path, new_path: Path) -> None:
@@ -212,6 +227,16 @@ class ImageIndex:
         self._all[idx] = new_path
         # Date doesn't change on rename
         self._display_cache = None
+        # Keep stem index in sync
+        bucket = self._stem_index.get(old_path.stem)
+        if bucket is not None:
+            try:
+                bucket.remove(old_path)
+            except ValueError:
+                pass
+            if not bucket:
+                del self._stem_index[old_path.stem]
+        self._stem_index.setdefault(new_path.stem, []).append(new_path)
 
     def delete(self, path: Path) -> None:
         """Remove a path from the index after deletion."""
@@ -222,6 +247,15 @@ class ImageIndex:
         del self._all[idx]
         del self._dates[idx]
         self._display_cache = None
+        # Keep stem index in sync
+        bucket = self._stem_index.get(path.stem)
+        if bucket is not None:
+            try:
+                bucket.remove(path)
+            except ValueError:
+                pass
+            if not bucket:
+                del self._stem_index[path.stem]
 
 
 # ── filename parsing ──────────────────────────────────────────────────────────

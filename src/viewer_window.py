@@ -158,6 +158,7 @@ class ViewerWindow(QMainWindow):
         if not self.index.display:
             self._single.set_placeholder("No images.")
             self._single.set_path(None)
+            self._single.set_duplicate("")
             return
 
         path = self.index[self._pos]
@@ -195,6 +196,15 @@ class ViewerWindow(QMainWindow):
         parts.append(f"  {self._pos + 1}\u202f/\u202f{total}{filter_note}")
 
         self._single.set_overlay("    ".join(parts))
+
+        # Stem-duplicate notice
+        siblings = self.index.stem_siblings(path)
+        if siblings:
+            first = self.index.rel(siblings[0])
+            extra = f"  (+{len(siblings) - 1} more)" if len(siblings) > 1 else ""
+            self._single.set_duplicate(f"Also in  {first}{extra}")
+        else:
+            self._single.set_duplicate("")
 
     def _refresh_grid(self) -> None:
         n   = len(self.index.display)
