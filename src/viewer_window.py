@@ -95,7 +95,10 @@ class ViewerWindow(QMainWindow):
         self._grid.selection_confirmed.connect(self._on_grid_confirmed)
         self._grid.cell_clicked.connect(self._on_grid_cell_clicked)
 
-        self._exif_overlay = ExifOverlay(self)
+        # ExifOverlay must be a child of the central widget (stack), not the
+        # QMainWindow itself, so that raise_() correctly brings it above the
+        # stack's content rather than being hidden under it.
+        self._exif_overlay = ExifOverlay(self._stack)
 
         # Auto-save position every 30 s so progress survives a crash
         self._autosave = QTimer(self)
