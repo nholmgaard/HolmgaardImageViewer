@@ -24,7 +24,10 @@ from .dialogs import (
 from .file_manager import FileManager, TIMESTAMP_RE, get_image_timestamp
 from .grid_view import GridView
 from .image_cache import ImageCache, PAGE_STEP
-from .image_index import ImageIndex, VIDEO_FILTER_KEY, format_filename, is_video, parse_filename
+from .image_index import (
+    CAPTION_FILTER_KEY, ImageIndex, VIDEO_FILTER_KEY,
+    format_filename, is_video, parse_filename,
+)
 from .settings_manager import SettingsManager
 from .single_view import SingleView
 from .video_player import VideoPlayer
@@ -634,7 +637,9 @@ class ViewerWindow(QMainWindow):
         predicates: list = []
 
         # ── include predicates ────────────────────────────────────────────
-        real_inc = frozenset(c for c in cats if c != VIDEO_FILTER_KEY)
+        real_inc = frozenset(
+            c for c in cats if c not in (VIDEO_FILTER_KEY, CAPTION_FILTER_KEY)
+        )
         if real_inc:
             def _inc_cat(p: Path, _cs: frozenset = real_inc, _k: set = known) -> bool:
                 _, img_cats, _ = parse_filename(p.stem, _k)
@@ -642,13 +647,20 @@ class ViewerWindow(QMainWindow):
             predicates.append(_inc_cat)
         if VIDEO_FILTER_KEY in cats:
             predicates.append(is_video)
+        if CAPTION_FILTER_KEY in cats:
+            def _inc_cap(p: Path, _k: set = known) -> bool:
+                _, img_cats, cap = parse_filename(p.stem, _k)
+                return not img_cats and cap is not None
+            predicates.append(_inc_cap)
         if pat:
             def _inc_pat(p: Path, _p: str = pat) -> bool:
                 return _p in p.name
             predicates.append(_inc_pat)
 
         # ── exclude predicates (independent) ─────────────────────────────
-        real_exc = frozenset(c for c in exclude_cats if c != VIDEO_FILTER_KEY)
+        real_exc = frozenset(
+            c for c in exclude_cats if c not in (VIDEO_FILTER_KEY, CAPTION_FILTER_KEY)
+        )
         if real_exc:
             def _exc_cat(p: Path, _cs: frozenset = real_exc, _k: set = known) -> bool:
                 _, img_cats, _ = parse_filename(p.stem, _k)
@@ -656,6 +668,11 @@ class ViewerWindow(QMainWindow):
             predicates.append(_exc_cat)
         if VIDEO_FILTER_KEY in exclude_cats:
             predicates.append(lambda p: not is_video(p))
+        if CAPTION_FILTER_KEY in exclude_cats:
+            def _exc_cap(p: Path, _k: set = known) -> bool:
+                _, img_cats, cap = parse_filename(p.stem, _k)
+                return bool(img_cats) or cap is None
+            predicates.append(_exc_cap)
 
         if exclude_pat:
             def _exc_pat(p: Path, _e: str = exclude_pat) -> bool:

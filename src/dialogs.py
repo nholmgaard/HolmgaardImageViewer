@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QDate, Qt
-from .image_index import VIDEO_FILTER_KEY
+from .image_index import CAPTION_FILTER_KEY, VIDEO_FILTER_KEY
 
 from PySide6.QtWidgets import (
     QDateEdit,
@@ -113,6 +113,14 @@ class FilterDialog(QDialog):
         self._inc_btns.append(vid_inc)
         inc_cat_row.addWidget(vid_inc)
 
+        cap_inc = QPushButton("– Caption")
+        cap_inc.setCheckable(True)
+        cap_inc.setStyleSheet(_BTN)
+        cap_inc.setChecked(CAPTION_FILTER_KEY in current_categories)
+        cap_inc.setObjectName(CAPTION_FILTER_KEY)
+        self._inc_btns.append(cap_inc)
+        inc_cat_row.addWidget(cap_inc)
+
         # ── exclude-category row ──────────────────────────────────────────
         self._exc_btns: list[QPushButton] = []
         exc_cat_row = QHBoxLayout()
@@ -143,6 +151,14 @@ class FilterDialog(QDialog):
         vid_exc.setObjectName(VIDEO_FILTER_KEY)
         self._exc_btns.append(vid_exc)
         exc_cat_row.addWidget(vid_exc)
+
+        cap_exc = QPushButton("– Caption")
+        cap_exc.setCheckable(True)
+        cap_exc.setStyleSheet(_BTN_EXCL)
+        cap_exc.setChecked(CAPTION_FILTER_KEY in current_exclude_cats)
+        cap_exc.setObjectName(CAPTION_FILTER_KEY)
+        self._exc_btns.append(cap_exc)
+        exc_cat_row.addWidget(cap_exc)
 
         # ── cross-row exclusivity: checking a category unchecks its peer ────
         inc_by_key = {btn.objectName(): btn for btn in self._inc_btns}

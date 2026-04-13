@@ -24,6 +24,10 @@ def is_video(path: Path) -> bool:
 # User-defined category keys are always single uppercase letters, so this never collides.
 VIDEO_FILTER_KEY = "_video"
 
+# Sentinel for images/videos that carry a caption but no category letter
+# (filename contains the " - " placeholder, e.g. "foo - my note.jpg").
+CAPTION_FILTER_KEY = "_caption"
+
 
 class ImageIndex:
     """Manages the full, sorted list of images and a filtered view over it."""
