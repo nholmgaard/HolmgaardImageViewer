@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QDate, Qt
-from .image_index import CAPTION_FILTER_KEY, VIDEO_FILTER_KEY
+from .image_index import CAPTION_FILTER_KEY, DUPLICATE_FILTER_KEY, VIDEO_FILTER_KEY
 
 from PySide6.QtWidgets import (
     QDateEdit,
@@ -113,6 +113,14 @@ class FilterDialog(QDialog):
         self._inc_btns.append(cap_inc)
         inc_cat_row.addWidget(cap_inc)
 
+        dup_inc = QPushButton("= Duplicate")
+        dup_inc.setCheckable(True)
+        dup_inc.setStyleSheet(_BTN)
+        dup_inc.setChecked(DUPLICATE_FILTER_KEY in current_categories)
+        dup_inc.setObjectName(DUPLICATE_FILTER_KEY)
+        self._inc_btns.append(dup_inc)
+        inc_cat_row.addWidget(dup_inc)
+
         vid_inc = QPushButton("▶ Video")
         vid_inc.setCheckable(True)
         vid_inc.setStyleSheet(_BTN)
@@ -151,6 +159,14 @@ class FilterDialog(QDialog):
         cap_exc.setObjectName(CAPTION_FILTER_KEY)
         self._exc_btns.append(cap_exc)
         exc_cat_row.addWidget(cap_exc)
+
+        dup_exc = QPushButton("= Duplicate")
+        dup_exc.setCheckable(True)
+        dup_exc.setStyleSheet(_BTN_EXCL)
+        dup_exc.setChecked(DUPLICATE_FILTER_KEY in current_exclude_cats)
+        dup_exc.setObjectName(DUPLICATE_FILTER_KEY)
+        self._exc_btns.append(dup_exc)
+        exc_cat_row.addWidget(dup_exc)
 
         vid_exc = QPushButton("▶ Video")
         vid_exc.setCheckable(True)

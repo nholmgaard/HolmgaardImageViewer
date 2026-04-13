@@ -25,7 +25,7 @@ from .file_manager import FileManager, TIMESTAMP_RE, get_image_timestamp
 from .grid_view import GridView
 from .image_cache import ImageCache, PAGE_STEP
 from .image_index import (
-    CAPTION_FILTER_KEY, ImageIndex, VIDEO_FILTER_KEY,
+    CAPTION_FILTER_KEY, DUPLICATE_FILTER_KEY, ImageIndex, VIDEO_FILTER_KEY,
     format_filename, is_video, parse_filename,
 )
 from .settings_manager import SettingsManager
@@ -648,7 +648,8 @@ class ViewerWindow(QMainWindow):
 
         # ── include predicates ────────────────────────────────────────────
         real_inc = frozenset(
-            c for c in cats if c not in (VIDEO_FILTER_KEY, CAPTION_FILTER_KEY)
+            c for c in cats
+            if c not in (VIDEO_FILTER_KEY, CAPTION_FILTER_KEY, DUPLICATE_FILTER_KEY)
         )
         if real_inc:
             def _inc_cat(p: Path, _cs: frozenset = real_inc, _k: set = known) -> bool:
@@ -662,6 +663,8 @@ class ViewerWindow(QMainWindow):
                 _, img_cats, cap = parse_filename(p.stem, _k)
                 return not img_cats and cap is not None
             predicates.append(_inc_cap)
+        if DUPLICATE_FILTER_KEY in cats:
+            predicates.append(lambda p: bool(self.index.stem_siblings(p)))
         if pat:
             def _inc_pat(p: Path, _p: str = pat) -> bool:
                 return _p in self.index.rel(p)
@@ -669,7 +672,8 @@ class ViewerWindow(QMainWindow):
 
         # ── exclude predicates (independent) ─────────────────────────────
         real_exc = frozenset(
-            c for c in exclude_cats if c not in (VIDEO_FILTER_KEY, CAPTION_FILTER_KEY)
+            c for c in exclude_cats
+            if c not in (VIDEO_FILTER_KEY, CAPTION_FILTER_KEY, DUPLICATE_FILTER_KEY)
         )
         if real_exc:
             def _exc_cat(p: Path, _cs: frozenset = real_exc, _k: set = known) -> bool:
@@ -683,6 +687,11 @@ class ViewerWindow(QMainWindow):
                 _, img_cats, cap = parse_filename(p.stem, _k)
                 return bool(img_cats) or cap is None
             predicates.append(_exc_cap)
+        if DUPLICATE_FILTER_KEY in exclude_cats:
+            # Deduplicate: show each group only once, using the preferred representative.
+            # Preference: shortest relative path; tiebreak by longest stem.
+            preferred = self.index.dedup_preferred_set()
+            predicates.append(lambda p, _pref=preferred: p in _pref)
 
         if exclude_pat:
             def _exc_pat(p: Path, _e: str = exclude_pat) -> bool:

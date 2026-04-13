@@ -28,6 +28,9 @@ VIDEO_FILTER_KEY = "_video"
 # (filename contains the " - " placeholder, e.g. "foo - my note.jpg").
 CAPTION_FILTER_KEY = "_caption"
 
+# Sentinel for images that share a normalised stem with at least one other image.
+DUPLICATE_FILTER_KEY = "_duplicate"
+
 # Strips a leading YYYYMMDD-HHMM[SS] timestamp (plus trailing separator) from a base.
 # Used to detect duplicates where one copy has been renamed with a timestamp prefix.
 _TS_STRIP = re.compile(r"^\d{8}-\d{4,6}[-\s]+")
@@ -224,6 +227,21 @@ class ImageIndex:
         """Return every other path in the total pool that shares *path*'s normalised stem."""
         key = _normalise_stem(path.stem, self._known_categories)
         return [p for p in self._stem_index.get(key, []) if p != path]
+
+    def dedup_preferred_set(self) -> frozenset[Path]:
+        """One representative path per normalised-stem group.
+
+        Within each duplicate group the preferred path is chosen by:
+        1. Shortest relative path string (fewest characters including directory).
+        2. Longest stem (tiebreaker — more metadata such as categories/caption).
+
+        Singletons are always included unchanged.
+        """
+        preferred: set[Path] = set()
+        for group in self._stem_index.values():
+            best = min(group, key=lambda p: (len(self.rel(p)), -len(p.stem)))
+            preferred.add(best)
+        return frozenset(preferred)
 
     # ── mutation (called after file operations) ───────────────────────────────
 
