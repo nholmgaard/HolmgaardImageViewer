@@ -127,7 +127,15 @@ class ViewerWindow(QMainWindow):
 
     def _scan_and_restore(self, root: Path) -> None:
         self.index.set_private_exclude(self.settings.private_exclude_patterns)
+        self.index.set_known_stem_extensions(self.settings.known_stem_extensions)
         self.index.scan(root, self.file_mgr.known_categories)
+        # Persist any newly discovered excess-duplicate stems so future scans are fast.
+        new_stems = self.index.new_verbatim_stems
+        if new_stems:
+            merged = sorted(set(self.settings.known_stem_extensions) | new_stems)
+            self.settings.known_stem_extensions = merged
+            self.settings.save()
+            action_log.log("STEM_EXT", f"saved new verbatim stems: {sorted(new_stems)}")
         self._apply_saved_filter()
         action_log.log("SCAN", f"{root}  total={len(self.index._all)}  shown={len(self.index)}")
 

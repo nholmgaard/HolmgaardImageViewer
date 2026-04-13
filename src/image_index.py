@@ -35,6 +35,17 @@ DUPLICATE_FILTER_KEY = "_duplicate"
 # Used to detect duplicates where one copy has been renamed with a timestamp prefix.
 _TS_STRIP = re.compile(r"^\d{8}-\d{4,6}[-\s]+")
 
+# Camera brand names that appear alone as a stem after timestamp-stripping.
+# Files like "20221208-125734-Pixel.jpg" would all normalise to "pixel" without
+# special treatment, causing massive false-duplicate groups.
+_CAMERA_BRAND_STEMS: frozenset[str] = frozenset({
+    "pixel", "samsung", "iphone", "shot", "xiaomi", "huawei", "oneplus",
+    "oppo", "vivo", "realme", "motorola", "nokia", "lg", "htc", "sony",
+})
+
+# Maximum group size before a stem key is promoted to verbatim (timestamp kept).
+_EXCESS_DUPLICATE_THRESHOLD = 100
+
 
 class ImageIndex:
     """Manages the full, sorted list of images and a filtered view over it."""
@@ -54,6 +65,11 @@ class ImageIndex:
         self._known_categories: set[str] = set()
         # normalised-stem → [paths] across the whole unfiltered pool; for duplicate detection
         self._stem_index: dict[str, list[Path]] = {}
+        # Stems that must retain their timestamp in the normalised key (camera brands +
+        # previously detected excess-duplicate stems loaded from settings).
+        self._verbatim_stems: frozenset[str] = _CAMERA_BRAND_STEMS
+        # Stems discovered as excess during the last scan (not yet in settings).
+        self._new_verbatim_stems: set[str] = set()
 
     # ── private exclusion (permanent, invisible) ──────────────────────────────
 
@@ -88,6 +104,25 @@ class ImageIndex:
             return False
 
         self._private_func = _is_private
+
+    def set_known_stem_extensions(self, stems: list[str]) -> None:
+        """Load previously discovered excess-duplicate stems from settings.
+
+        Combined with *_CAMERA_BRAND_STEMS*, these stems cause ``_normalise_stem``
+        to retain the leading timestamp so each timestamp-unique file gets its own
+        key rather than being lumped into one giant duplicate group.
+        """
+        self._verbatim_stems = _CAMERA_BRAND_STEMS | frozenset(s.lower() for s in stems)
+        self._new_verbatim_stems = set()
+
+    @property
+    def new_verbatim_stems(self) -> set[str]:
+        """Stems discovered as excess-duplicate groups during the last scan.
+
+        The caller should persist these to settings and call
+        ``set_known_stem_extensions`` before the next scan.
+        """
+        return set(self._new_verbatim_stems)
 
     # ── building the index ────────────────────────────────────────────────────
 
@@ -217,15 +252,31 @@ class ImageIndex:
     # ── stem-duplicate detection ──────────────────────────────────────────────
 
     def _build_stem_index(self) -> None:
+        self._new_verbatim_stems = set()
+        d = self._build_index_pass(self._verbatim_stems)
+
+        # Detect any groups that are still too large after applying verbatim_stems.
+        # This catches stems that weren't known beforehand (e.g. a new camera brand).
+        excess = {key for key, grp in d.items() if len(grp) > _EXCESS_DUPLICATE_THRESHOLD}
+        # Filter out stems that are already verbatim (they won't improve further).
+        truly_new = excess - self._verbatim_stems
+        if truly_new:
+            self._new_verbatim_stems = truly_new
+            self._verbatim_stems = self._verbatim_stems | truly_new
+            d = self._build_index_pass(self._verbatim_stems)
+
+        self._stem_index = d
+
+    def _build_index_pass(self, verbatim_stems: frozenset[str]) -> dict[str, list[Path]]:
         d: dict[str, list[Path]] = {}
         for p in self._all:
-            key = _normalise_stem(p.stem, self._known_categories)
+            key = _normalise_stem(p.stem, self._known_categories, verbatim_stems)
             d.setdefault(key, []).append(p)
-        self._stem_index = d
+        return d
 
     def stem_siblings(self, path: Path) -> list[Path]:
         """Return every other path in the total pool that shares *path*'s normalised stem."""
-        key = _normalise_stem(path.stem, self._known_categories)
+        key = _normalise_stem(path.stem, self._known_categories, self._verbatim_stems)
         return [p for p in self._stem_index.get(key, []) if p != path]
 
     def dedup_preferred_set(self) -> frozenset[Path]:
@@ -255,8 +306,8 @@ class ImageIndex:
         # Date doesn't change on rename
         self._display_cache = None
         # Keep stem index in sync
-        old_key = _normalise_stem(old_path.stem, self._known_categories)
-        new_key = _normalise_stem(new_path.stem, self._known_categories)
+        old_key = _normalise_stem(old_path.stem, self._known_categories, self._verbatim_stems)
+        new_key = _normalise_stem(new_path.stem, self._known_categories, self._verbatim_stems)
         bucket = self._stem_index.get(old_key)
         if bucket is not None:
             try:
@@ -277,7 +328,7 @@ class ImageIndex:
         del self._dates[idx]
         self._display_cache = None
         # Keep stem index in sync
-        key = _normalise_stem(path.stem, self._known_categories)
+        key = _normalise_stem(path.stem, self._known_categories, self._verbatim_stems)
         bucket = self._stem_index.get(key)
         if bucket is not None:
             try:
@@ -312,7 +363,11 @@ def parse_filename(stem: str, known_categories: set[str]) -> tuple[str, set[str]
     return stem, set(), None
 
 
-def _normalise_stem(stem: str, known_categories: set[str]) -> str:
+def _normalise_stem(
+    stem: str,
+    known_categories: set[str],
+    verbatim_stems: frozenset[str] = frozenset(),
+) -> str:
     """Canonical key for duplicate detection.
 
     1. Parse *stem* to strip the category letters and caption.
@@ -321,9 +376,18 @@ def _normalise_stem(stem: str, known_categories: set[str]) -> str:
 
     This makes ``IMG_6347.JPG`` and ``20221208-125734-IMG_6347 W caption.jpg``
     compare as equal duplicates.
+
+    **Verbatim stems** — if the stripped result is in *verbatim_stems* (camera
+    brand names like "pixel" or previously detected excess-duplicate stems), the
+    full base including the timestamp is used as the key so that each
+    timestamp-unique file is treated as its own group rather than being lumped
+    together.  An empty stripped result (bare timestamp) is also treated verbatim.
     """
     base, _, _ = parse_filename(stem, known_categories)
-    return _TS_STRIP.sub("", base).strip().lower()
+    stripped = _TS_STRIP.sub("", base).strip().lower()
+    if not stripped or stripped in verbatim_stems:
+        return base.lower()
+    return stripped
 
 
 def format_filename(base: str, categories: set[str], caption: Optional[str]) -> str:

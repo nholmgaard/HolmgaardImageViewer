@@ -23,6 +23,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "filter_exclude_pattern": None,
     "filter_exclude_categories": [],
     "private_exclude_patterns": "",
+    "known_stem_extensions": [],
 }
 
 
@@ -129,6 +130,20 @@ class SettingsManager:
     @private_exclude_patterns.setter
     def private_exclude_patterns(self, value: str) -> None:
         self._data["private_exclude_patterns"] = value
+
+    @property
+    def known_stem_extensions(self) -> list[str]:
+        """Stems saved from previous scans that had >100 duplicates.
+
+        These are combined with the hardcoded camera-brand list so that
+        timestamp-unique files are not grouped as false duplicates.
+        """
+        v = self._data.get("known_stem_extensions", [])
+        return v if isinstance(v, list) else []
+
+    @known_stem_extensions.setter
+    def known_stem_extensions(self, value: list[str]) -> None:
+        self._data["known_stem_extensions"] = value
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
