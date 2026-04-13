@@ -7,7 +7,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from .image_index import format_filename, parse_filename
+from .image_index import format_filename, is_video, parse_filename
+
+# Image extensions tried when looking for companion thumbnails.
+_THUMB_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 
 # Matches the standard timestamp prefix: YYYYMMDD-HHMM or YYYYMMDD-HHMMSS.
 TIMESTAMP_RE = re.compile(r"^\d{8}-\d{4,6}")
@@ -37,7 +40,7 @@ class FileManager:
         path: Path,
         category: str,
         caption: Optional[str] = None,
-    ) -> Path:
+    ) -> tuple[Path, list[Path]]:
         """Toggle *category* on/off; preserve other categories and caption.
 
         - If *category* is not yet on the file: add it.
@@ -45,9 +48,19 @@ class FileManager:
           remove it.  If it was the only category, the caption is also cleared.
         - If a new *caption* is supplied: add *category* (if absent) and set
           the caption regardless.
-        Returns the new path (may equal *path* if nothing changed).
+
+        For video files the companion thumbnail (e.g. ``foo.mp4.jpg``) is kept
+        in sync automatically.  Any mistakenly named thumbnail (same stem, no
+        video extension) is detected, its metadata merged, and it is renamed to
+        the proper companion format.
+
+        Returns ``(new_path, fixed_mistakes)`` where *fixed_mistakes* is a list
+        of the old paths of images that were corrected (callers must remove them
+        from the index).
         """
-        base, existing_cats, existing_caption = parse_filename(path.stem, self.known_categories)
+        current, fixed_mistakes = self._fix_video_mistakes(path)
+
+        base, existing_cats, existing_caption = parse_filename(current.stem, self.known_categories)
 
         if category in existing_cats and caption is None:
             new_cats = existing_cats - {category}
@@ -58,24 +71,49 @@ class FileManager:
             effective_caption = caption if caption is not None else existing_caption
 
         new_stem = format_filename(base, new_cats, effective_caption)
-        return self._rename_stem(path, new_stem)
+        new_path = self._rename_stem(current, new_stem)
 
-    def set_caption(self, path: Path, caption: Optional[str]) -> Path:
-        """Change the caption without touching categories."""
-        base, cats, _ = parse_filename(path.stem, self.known_categories)
+        if is_video(new_path) and new_path != current:
+            self._sync_companion(current, new_path)
+
+        return new_path, fixed_mistakes
+
+    def set_caption(self, path: Path, caption: Optional[str]) -> tuple[Path, list[Path]]:
+        """Change the caption without touching categories.
+
+        Keeps the companion thumbnail in sync for video files.
+        Returns ``(new_path, fixed_mistakes)`` — see :meth:`assign_category`.
+        """
+        current, fixed_mistakes = self._fix_video_mistakes(path)
+        base, cats, _ = parse_filename(current.stem, self.known_categories)
         new_stem = format_filename(base, cats, caption or None)
-        return self._rename_stem(path, new_stem)
+        new_path = self._rename_stem(current, new_stem)
+
+        if is_video(new_path) and new_path != current:
+            self._sync_companion(current, new_path)
+
+        return new_path, fixed_mistakes
 
     def remove_category(self, path: Path) -> Path:
         """Strip all categories and caption from *path*."""
         base, _, _ = parse_filename(path.stem, self.known_categories)
         return self._rename_stem(path, base)
 
-    def rename_base(self, path: Path, new_base: str) -> Path:
-        """Change the base name, preserving category and caption."""
-        _, cat, caption = parse_filename(path.stem, self.known_categories)
+    def rename_base(self, path: Path, new_base: str) -> tuple[Path, list[Path]]:
+        """Change the base name, preserving category and caption.
+
+        Keeps the companion thumbnail in sync for video files.
+        Returns ``(new_path, fixed_mistakes)`` — see :meth:`assign_category`.
+        """
+        current, fixed_mistakes = self._fix_video_mistakes(path)
+        _, cat, caption = parse_filename(current.stem, self.known_categories)
         new_stem = format_filename(new_base, cat, caption)
-        return self._rename_stem(path, new_stem)
+        new_path = self._rename_stem(current, new_stem)
+
+        if is_video(new_path):
+            self._sync_companion(current, new_path)
+
+        return new_path, fixed_mistakes
 
     # ── deletion ─────────────────────────────────────────────────────────────
 
@@ -112,6 +150,85 @@ class FileManager:
             new_path.rename(old_path)
             return new_path, old_path
         return None
+
+    # ── video companion helpers ───────────────────────────────────────────────
+
+    def _fix_video_mistakes(self, path: Path) -> tuple[Path, list[Path]]:
+        """For video files, detect and fix a mistakenly named companion image.
+
+        A "mistake" is an image file with the *same stem* as the video but
+        without the video extension embedded — e.g. ``foo R.jpg`` alongside
+        ``foo R.mp4`` (the correct companion name would be ``foo R.mp4.jpg``).
+
+        When a mistake is found:
+        - Categories and captions from both files are merged (union).
+        - The video is updated with the merged metadata if needed.
+        - The image is renamed to the proper companion format.
+
+        Returns ``(current_video_path, fixed_old_paths)``.  *fixed_old_paths*
+        lists the pre-fix image paths; callers must remove them from the index.
+        """
+        if not is_video(path):
+            return path, []
+
+        mistake = self._find_mistaken_thumbnail(path)
+        if mistake is None:
+            return path, []
+
+        # Parse both files and merge metadata
+        video_base, video_cats, video_cap = parse_filename(path.stem, self.known_categories)
+        _,          img_cats,   img_cap   = parse_filename(mistake.stem, self.known_categories)
+
+        merged_cats = video_cats | img_cats
+        merged_cap  = video_cap or img_cap
+
+        # Update video with merged metadata if it changed
+        current = path
+        if merged_cats != video_cats or merged_cap != video_cap:
+            merged_stem = format_filename(video_base, merged_cats, merged_cap)
+            current = self._rename_stem(path, merged_stem)
+
+        # Rename the mistaken image to the proper companion path
+        proper_thumb = current.with_name(current.name + mistake.suffix)
+        if not proper_thumb.exists():
+            mistake.rename(proper_thumb)
+            self._undo_stack.append((mistake, proper_thumb))
+            if len(self._undo_stack) > self.UNDO_LIMIT:
+                self._undo_stack.pop(0)
+
+        return current, [mistake]
+
+    def _find_companion_thumbnail(self, video_path: Path) -> Optional[Path]:
+        """Return the companion thumbnail for *video_path* (e.g. ``foo.mp4.jpg``), or None."""
+        for ext in _THUMB_EXTS:
+            candidate = video_path.with_name(video_path.name + ext)
+            if candidate.exists():
+                return candidate
+        return None
+
+    def _find_mistaken_thumbnail(self, video_path: Path) -> Optional[Path]:
+        """Return an image with the same stem as the video but without the video extension, or None.
+
+        E.g. ``foo R.jpg`` alongside ``foo R.mp4``.
+        """
+        for ext in _THUMB_EXTS:
+            candidate = video_path.with_suffix(ext)   # same stem, image extension
+            if candidate.exists():
+                return candidate
+        return None
+
+    def _sync_companion(self, old_video_path: Path, new_video_path: Path) -> None:
+        """Rename the companion thumbnail when the video is renamed."""
+        companion = self._find_companion_thumbnail(old_video_path)
+        if companion is None:
+            return
+        new_companion = new_video_path.with_name(new_video_path.name + companion.suffix)
+        if new_companion == companion or new_companion.exists():
+            return
+        companion.rename(new_companion)
+        self._undo_stack.append((companion, new_companion))
+        if len(self._undo_stack) > self.UNDO_LIMIT:
+            self._undo_stack.pop(0)
 
     # ── internals ────────────────────────────────────────────────────────────
 

@@ -449,7 +449,7 @@ class ViewerWindow(QMainWindow):
             caption = dlg.caption
 
         try:
-            new_path = self.file_mgr.assign_category(old_path, cat, caption)
+            new_path, fixed_mistakes = self.file_mgr.assign_category(old_path, cat, caption)
         except FileExistsError as exc:
             QMessageBox.warning(self, "Rename failed", str(exc))
             return
@@ -460,6 +460,11 @@ class ViewerWindow(QMainWindow):
             action_log.log("CATEGORY", f"{old_path.name} → {new_path.name}")
         else:
             action_log.log("CATEGORY", f"no change  {old_path.name}")
+
+        for old_mistake in fixed_mistakes:
+            self.cache.invalidate(old_mistake)
+            self.index.delete(old_mistake)
+            action_log.log("FIX_THUMBNAIL", f"{old_mistake.name} → companion of {new_path.name}")
 
         self._show_current()
         if self._stack.currentIndex() == _GRID:
@@ -478,7 +483,7 @@ class ViewerWindow(QMainWindow):
         if not dlg.exec():
             return
         try:
-            new_path = self.file_mgr.set_caption(path, dlg.caption)
+            new_path, fixed_mistakes = self.file_mgr.set_caption(path, dlg.caption)
         except FileExistsError as exc:
             QMessageBox.warning(self, "Rename failed", str(exc))
             return
@@ -486,6 +491,10 @@ class ViewerWindow(QMainWindow):
             self.cache.rename(path, new_path)
             self.index.rename(path, new_path)
             action_log.log("CAPTION", f"{path.name} → {new_path.name}")
+        for old_mistake in fixed_mistakes:
+            self.cache.invalidate(old_mistake)
+            self.index.delete(old_mistake)
+            action_log.log("FIX_THUMBNAIL", f"{old_mistake.name} → companion of {new_path.name}")
         self._show_current()
         if self._stack.currentIndex() == _GRID:
             self._grid_arrow(1, 0)
@@ -586,7 +595,7 @@ class ViewerWindow(QMainWindow):
             return
 
         try:
-            new_path = self.file_mgr.rename_base(path, new_base)
+            new_path, fixed_mistakes = self.file_mgr.rename_base(path, new_base)
         except FileExistsError as exc:
             QMessageBox.warning(self, "Rename failed", str(exc))
             return
@@ -595,6 +604,10 @@ class ViewerWindow(QMainWindow):
         self.index.rename(path, new_path)
         self._show_current()
         action_log.log("RENAME", f"{path.name} → {new_path.name}")
+        for old_mistake in fixed_mistakes:
+            self.cache.invalidate(old_mistake)
+            self.index.delete(old_mistake)
+            action_log.log("FIX_THUMBNAIL", f"{old_mistake.name} → companion of {new_path.name}")
 
     # ── filter ────────────────────────────────────────────────────────────────
 
