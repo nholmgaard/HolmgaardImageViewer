@@ -47,11 +47,18 @@ rsync -a --delete \
 
 # ── 2. virtual environment ────────────────────────────────────────────────────
 
+CURRENT_PY_VER="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+VENV_PY_VER="$(grep '^version' "${VENV}/pyvenv.cfg" 2>/dev/null | awk '{print $3}' | cut -d. -f1,2)"
+
 if [[ ! -d "${VENV}" ]]; then
-    step "Creating virtual environment"
+    step "Creating virtual environment (Python ${CURRENT_PY_VER})"
+    python3 -m venv "${VENV}"
+elif [[ "${VENV_PY_VER}" != "${CURRENT_PY_VER}" ]]; then
+    step "Python version changed (${VENV_PY_VER} → ${CURRENT_PY_VER}) — recreating virtual environment"
+    rm -rf "${VENV}"
     python3 -m venv "${VENV}"
 else
-    step "Virtual environment already exists — upgrading packages"
+    step "Virtual environment already exists (Python ${CURRENT_PY_VER}) — upgrading packages"
 fi
 
 step "Installing / upgrading Python dependencies"
