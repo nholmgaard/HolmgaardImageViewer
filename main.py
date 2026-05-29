@@ -104,6 +104,16 @@ def _parse_args() -> argparse.Namespace:
         metavar="DIR",
         help="open DIR as the photo root instead of the path saved in settings",
     )
+    parser.add_argument(
+        "--show-settings",
+        action="store_true",
+        help="print current settings as JSON and exit",
+    )
+    parser.add_argument(
+        "--show-private",
+        action="store_true",
+        help="show images normally hidden by private_exclude_patterns (this session only)",
+    )
     args, remaining = parser.parse_known_args()
     sys.argv[1:] = remaining   # leave Qt's own flags for QApplication
     return args
@@ -111,6 +121,11 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = _parse_args()   # --help exits here; runs before any Qt / log setup
+
+    if args.show_settings:
+        import json as _json
+        print(_json.dumps(SettingsManager()._data, indent=2, ensure_ascii=False))
+        sys.exit(0)
 
     # Redirect stdout/stderr to the log (keep originals for terminal pass-through).
     sys.stdout = _LogStream("STDOUT", sys.stdout)
@@ -141,6 +156,8 @@ def main() -> None:
     settings = SettingsManager()
     if args.root:
         settings.image_root = str(Path(args.root).expanduser().resolve())
+    if args.show_private:
+        settings.private_exclude_patterns = ""
     window = ViewerWindow(settings)
     window.showFullScreen()
 
