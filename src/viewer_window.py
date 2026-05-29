@@ -133,6 +133,7 @@ class ViewerWindow(QMainWindow):
 
     def _scan_and_restore(self, root: Path) -> None:
         self.index.set_private_exclude(self.settings.private_exclude_patterns)
+        self.index.set_private_only(self.settings.show_private_only)
         self.index.set_known_stem_extensions(self.settings.known_stem_extensions)
         self.index.scan(root, self.file_mgr.known_categories)
         # Persist any newly discovered excess-duplicate stems so future scans are fast.

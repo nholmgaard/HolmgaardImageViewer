@@ -114,6 +114,11 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="show images normally hidden by private_exclude_patterns (this session only)",
     )
+    parser.add_argument(
+        "--show-private-only",
+        action="store_true",
+        help="show ONLY images matched by private_exclude_patterns (this session only)",
+    )
     args, remaining = parser.parse_known_args()
     sys.argv[1:] = remaining   # leave Qt's own flags for QApplication
     return args
@@ -158,6 +163,8 @@ def main() -> None:
         settings.image_root = str(Path(args.root).expanduser().resolve())
     if args.show_private:
         settings.private_exclude_patterns = ""
+    if args.show_private_only:
+        settings.show_private_only = True
     window = ViewerWindow(settings)
     window.showFullScreen()
 

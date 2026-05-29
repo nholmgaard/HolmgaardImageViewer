@@ -59,6 +59,8 @@ class ImageIndex:
         self._display_cache: Optional[list[Path]] = None
         # Private exclusion — applied at scan time, never visible in totals
         self._private_func: Optional[Callable[[Path], bool]] = None
+        # When True, show ONLY images matched by _private_func instead of hiding them
+        self._private_only: bool = False
         # Root directory used for scan (set by scan())
         self._root: Optional[Path] = None
         # Category set used for stem normalisation (set by scan())
@@ -104,6 +106,10 @@ class ImageIndex:
             return False
 
         self._private_func = _is_private
+
+    def set_private_only(self, flag: bool) -> None:
+        """When *flag* is True, show ONLY private images instead of hiding them."""
+        self._private_only = flag
 
     def set_known_stem_extensions(self, stems: list[str]) -> None:
         """Load previously discovered excess-duplicate stems from settings.
@@ -174,7 +180,7 @@ class ImageIndex:
 
         if self._private_func:
             pairs = [(p, d) for p, d in zip(paths, dates)
-                     if not self._private_func(p)]
+                     if self._private_func(p) == self._private_only]
             paths = [x[0] for x in pairs]
             dates = [x[1] for x in pairs]
 
