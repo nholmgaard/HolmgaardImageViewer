@@ -45,7 +45,8 @@ class FileManager:
 
         - If *category* is not yet on the file: add it.
         - If *category* is already on the file and no new *caption* supplied:
-          remove it.  If it was the only category, the caption is also cleared.
+          remove it.  Any existing caption is preserved (``-`` placeholder added
+          automatically when the last category is removed).
         - If a new *caption* is supplied: add *category* (if absent) and set
           the caption regardless.
 
@@ -64,8 +65,7 @@ class FileManager:
 
         if category in existing_cats and caption is None:
             new_cats = existing_cats - {category}
-            # Drop caption when last category is removed
-            effective_caption = existing_caption if new_cats else None
+            effective_caption = existing_caption  # format_filename adds '-' placeholder if caption but no cats
         else:
             new_cats = existing_cats | {category}
             effective_caption = caption if caption is not None else existing_caption

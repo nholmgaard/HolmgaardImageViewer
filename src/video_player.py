@@ -70,6 +70,7 @@ class VideoPlayer(QWidget):
 
         # ── controls bar ──────────────────────────────────────────────────
         self._seek = _SeekSlider(Qt.Orientation.Horizontal)
+        self._seek.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._seek.setRange(0, 0)
         self._seek.setStyleSheet(
             "QSlider::groove:horizontal{height:4px;background:#555;}"
