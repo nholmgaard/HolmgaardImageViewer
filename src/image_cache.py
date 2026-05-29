@@ -439,8 +439,25 @@ def _load_at_screen_res(path: Path, screen_max: tuple[int, int],
             )
     img = reader.read()
     if img.isNull():
-        img = _blank_image()
+        img = _load_via_pillow(path, screen_max)
     return img
+
+
+def _load_via_pillow(path: Path, screen_max: tuple[int, int]) -> QImage:
+    """Fallback loader using Pillow for formats Qt can't decode (e.g. TIFF)."""
+    try:
+        from PIL import Image as PilImage
+        pil = PilImage.open(path)
+        pil = pil.convert("RGBA" if pil.mode in ("RGBA", "LA", "PA") else "RGB")
+        mw, mh = screen_max
+        if pil.width > mw or pil.height > mh:
+            pil.thumbnail((mw, mh), PilImage.LANCZOS)
+        data = pil.tobytes()
+        fmt = QImage.Format.Format_RGBA8888 if pil.mode == "RGBA" else QImage.Format.Format_RGB888
+        img = QImage(data, pil.width, pil.height, pil.width * len(pil.getbands()), fmt)
+        return img.copy()  # detach from the data buffer
+    except Exception:
+        return _blank_image()
 
 
 def _blank_image() -> QImage:
