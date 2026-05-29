@@ -166,7 +166,7 @@ class ImageIndex:
             ),
             key=lambda d: d.name.lower(),
         ):
-            for f in sorted(year_dir.iterdir(), key=lambda p: p.name.lower()):
+            for f in _iter_files(year_dir):
                 ext = f.suffix.lower()
                 if ext in IMAGE_EXTENSIONS:
                     # Skip auto-generated video thumbnails (e.g. foo.mp4.jpg)
@@ -440,6 +440,16 @@ def _safe_size(path: Path) -> int:
 
 
 # ── internal helpers ──────────────────────────────────────────────────────────
+
+def _iter_files(directory: Path):
+    """Yield all files under *directory* recursively, sorted, skipping hidden dirs."""
+    for item in sorted(directory.iterdir(), key=lambda p: p.name.lower()):
+        if item.is_dir():
+            if not item.name.startswith(".") and item.name != "_deleted":
+                yield from _iter_files(item)
+        else:
+            yield item
+
 
 def _extract_date(path: Path) -> tuple[int, int, int]:
     """Best-effort extraction of (year, month, day) from a filename."""
