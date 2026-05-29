@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """HolmgaardImageViewer — entry point."""
 
+import argparse
 import sys
 import termios
 import traceback
@@ -67,7 +68,50 @@ class _LogStream:
         return self._original.isatty()
 
 
+def _parse_args() -> argparse.Namespace:
+    """Parse CLI arguments before Qt or logging are initialised.
+
+    Using parse_known_args() so Qt's own flags (e.g. -display, -platform) are
+    left in sys.argv for QApplication to consume.
+    """
+    parser = argparse.ArgumentParser(
+        prog="HolmgaardImageViewer",
+        description="Full-screen photo viewer with category tagging and grid view.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Keyboard shortcuts (while running):\n"
+            "  → / ← / Space / Backspace  navigate images\n"
+            "  PageDown / PageUp           jump ±10\n"
+            "  Tab                         toggle 2×2 grid\n"
+            "  - / +                       zoom grid out / in\n"
+            "  R / W / H / T / …          toggle category\n"
+            "  C                           edit caption\n"
+            "  F2                          rename (prepends timestamp if missing)\n"
+            "  Delete / Shift+Delete       trash / permanently delete\n"
+            "  Ctrl+C                      copy image / marked paths to clipboard\n"
+            "  Ctrl+Shift+C                copy all filtered images to subdirectory\n"
+            "  F                           filter by category or pattern\n"
+            "  Ctrl+G                      go to date\n"
+            "  Ctrl+Z                      undo last rename\n"
+            "  Ctrl+E                      edit category definitions\n"
+            "  X                           EXIF overlay (GPS map + camera metadata)\n"
+            "  Escape                      clear filter, or quit\n"
+            "  ?                           full help\n"
+        ),
+    )
+    parser.add_argument(
+        "--root",
+        metavar="DIR",
+        help="open DIR as the photo root instead of the path saved in settings",
+    )
+    args, remaining = parser.parse_known_args()
+    sys.argv[1:] = remaining   # leave Qt's own flags for QApplication
+    return args
+
+
 def main() -> None:
+    args = _parse_args()   # --help exits here; runs before any Qt / log setup
+
     # Redirect stdout/stderr to the log (keep originals for terminal pass-through).
     sys.stdout = _LogStream("STDOUT", sys.stdout)
     sys.stderr = _LogStream("STDERR", sys.stderr)
@@ -95,6 +139,8 @@ def main() -> None:
     app.setOrganizationName("Holmgaard")
 
     settings = SettingsManager()
+    if args.root:
+        settings.image_root = str(Path(args.root).expanduser().resolve())
     window = ViewerWindow(settings)
     window.showFullScreen()
 
