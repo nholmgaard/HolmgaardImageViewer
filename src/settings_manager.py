@@ -23,7 +23,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "filter_exclude_pattern": None,
     "filter_exclude_categories": [],
     "private_exclude_patterns": "",
-    "show_private_only": False,
     "known_stem_extensions": [],
 }
 
@@ -31,6 +30,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 class SettingsManager:
     def __init__(self) -> None:
         self._data: dict[str, Any] = _deep_copy(DEFAULT_SETTINGS)
+        self.show_private_only: bool = False  # session-only, never persisted
         self.load()
 
     # ── persistence ──────────────────────────────────────────────────────────
@@ -131,14 +131,6 @@ class SettingsManager:
     @private_exclude_patterns.setter
     def private_exclude_patterns(self, value: str) -> None:
         self._data["private_exclude_patterns"] = value
-
-    @property
-    def show_private_only(self) -> bool:
-        return bool(self._data.get("show_private_only", False))
-
-    @show_private_only.setter
-    def show_private_only(self, value: bool) -> None:
-        self._data["show_private_only"] = value
 
     @property
     def known_stem_extensions(self) -> list[str]:

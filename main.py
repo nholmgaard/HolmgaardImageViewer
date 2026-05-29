@@ -117,7 +117,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--show-private-only",
         action="store_true",
-        help="show ONLY images matched by private_exclude_patterns (this session only)",
+        help=argparse.SUPPRESS,
     )
     args, remaining = parser.parse_known_args()
     sys.argv[1:] = remaining   # leave Qt's own flags for QApplication
