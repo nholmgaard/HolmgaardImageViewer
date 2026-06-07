@@ -132,10 +132,19 @@ class ViewerWindow(QMainWindow):
         self._scan_and_restore(Path(root))
 
     def _scan_and_restore(self, root: Path) -> None:
+        # Build effective roots: primary root + any image_sources, deduped
+        roots: list[Path] = [root]
+        seen: set[Path] = {root}
+        for src in self.settings.image_sources:
+            p = Path(src)
+            if p not in seen and p.is_dir():
+                roots.append(p)
+                seen.add(p)
+
         self.index.set_private_exclude(self.settings.private_exclude_patterns)
         self.index.set_private_only(self.settings.show_private_only)
         self.index.set_known_stem_extensions(self.settings.known_stem_extensions)
-        self.index.scan(root, self.file_mgr.known_categories)
+        self.index.scan_many(roots, self.file_mgr.known_categories)
         # Persist any newly discovered excess-duplicate stems so future scans are fast.
         new_stems = self.index.new_verbatim_stems
         if new_stems:
@@ -144,7 +153,8 @@ class ViewerWindow(QMainWindow):
             self.settings.save()
             action_log.log("STEM_EXT", f"saved new verbatim stems: {sorted(new_stems)}")
         self._apply_saved_filter()
-        action_log.log("SCAN", f"{root}  total={len(self.index._all)}  shown={len(self.index)}")
+        roots_str = ", ".join(str(r) for r in roots)
+        action_log.log("SCAN", f"{roots_str}  total={len(self.index._all)}  shown={len(self.index)}")
 
         if not self.index.display:
             self._single.set_placeholder("No images found.")
@@ -194,11 +204,13 @@ class ViewerWindow(QMainWindow):
             return
         path = self.index[self._pos]
         _, cats, caption = parse_filename(path.stem, self.file_mgr.known_categories)
+        dir_cats = self.index.dir_categories(path)
+        all_cats = cats | dir_cats
 
         parts: list[str] = [path.name]
-        if cats:
+        if all_cats:
             cats_label = " + ".join(
-                f"{c}\u2013{self.settings.categories.get(c, c)}" for c in sorted(cats)
+                f"{c}\u2013{self.settings.categories.get(c, c)}" for c in sorted(all_cats)
             )
             parts.append(f"[{cats_label}]")
 
@@ -668,8 +680,7 @@ class ViewerWindow(QMainWindow):
         )
         if real_inc:
             def _inc_cat(p: Path, _cs: frozenset = real_inc, _k: set = known) -> bool:
-                _, img_cats, _ = parse_filename(p.stem, _k)
-                return bool(img_cats & _cs)
+                return bool(self.index.effective_cats(p, _k) & _cs)
             predicates.append(_inc_cat)
         if VIDEO_FILTER_KEY in cats:
             predicates.append(is_video)
@@ -692,8 +703,7 @@ class ViewerWindow(QMainWindow):
         )
         if real_exc:
             def _exc_cat(p: Path, _cs: frozenset = real_exc, _k: set = known) -> bool:
-                _, img_cats, _ = parse_filename(p.stem, _k)
-                return not bool(img_cats & _cs)
+                return not bool(self.index.effective_cats(p, _k) & _cs)
             predicates.append(_exc_cat)
         if VIDEO_FILTER_KEY in exclude_cats:
             predicates.append(lambda p: not is_video(p))

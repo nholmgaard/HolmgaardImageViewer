@@ -10,6 +10,7 @@ SETTINGS_PATH = Path(__file__).parent.parent / "settings.json"
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "image_root": "",
+    "image_sources": [],
     "last_image_path": None,
     "categories": {
         "R": "Rostgaardsvej",
@@ -60,6 +61,16 @@ class SettingsManager:
     @image_root.setter
     def image_root(self, value: str) -> None:
         self._data["image_root"] = value
+
+    @property
+    def image_sources(self) -> list[str]:
+        """Additional source directories scanned alongside image_root."""
+        v = self._data.get("image_sources", [])
+        return v if isinstance(v, list) else []
+
+    @image_sources.setter
+    def image_sources(self, value: list[str]) -> None:
+        self._data["image_sources"] = value
 
     @property
     def last_image_path(self) -> Optional[str]:

@@ -61,10 +61,12 @@ class ImageIndex:
         self._private_func: Optional[Callable[[Path], bool]] = None
         # When True, show ONLY images matched by _private_func instead of hiding them
         self._private_only: bool = False
-        # Root directory used for scan (set by scan())
-        self._root: Optional[Path] = None
-        # Category set used for stem normalisation (set by scan())
+        # Root directories used for scan (set by scan_many())
+        self._roots: list[Path] = []
+        # Category set used for stem normalisation (set by scan_many())
         self._known_categories: set[str] = set()
+        # Per-file categories derived from ancestor directory names within the scan root
+        self._path_dir_cats: dict[Path, set[str]] = {}
         # normalised-stem → [paths] across the whole unfiltered pool; for duplicate detection
         self._stem_index: dict[str, list[Path]] = {}
         # Stems that must retain their timestamp in the normalised key (camera brands +
@@ -133,40 +135,56 @@ class ImageIndex:
     # ── building the index ────────────────────────────────────────────────────
 
     def rel(self, path: Path) -> str:
-        """Return the path as a string relative to the scan root, using '/' separators.
+        """Return the path as a string relative to the nearest scan root, using '/' separators.
 
         Used for pattern matching so searches can span directory names as well
         as filenames (e.g. ``2022`` matches every file under the 2022 folder).
-        Falls back to the bare filename if the root is unknown or the path is
-        outside it.
+        Falls back to the bare filename if the path is outside all known roots.
         """
-        if self._root is not None:
+        for root in self._roots:
             try:
-                return path.relative_to(self._root).as_posix()
+                return path.relative_to(root).as_posix()
             except ValueError:
                 pass
         return path.name
 
     def scan(self, root: Path, known_categories: set[str] = frozenset()) -> None:
-        """Scan *root* for all non-hidden subdirectories, sorted by name.
+        """Scan a single root directory — backward-compatible wrapper for scan_many()."""
+        self.scan_many([root], known_categories)
 
-        Any directory structure is supported; year folders (2024, 2025 …) work
-        naturally because they sort in chronological order lexicographically.
+    def scan_many(self, roots: list[Path], known_categories: set[str] = frozenset()) -> None:
+        """Scan one or more root directories and merge results into a single sorted list.
+
+        Each root is scanned the same way as the legacy single-root scan: all
+        non-hidden, non-deleted immediate subdirectories are iterated, sorted by
+        name.  Subdirs from all roots are merged and globally sorted by name so
+        that year-named folders appear in chronological order regardless of which
+        root they belong to.
+
+        For each file, category letters are derived from its ancestor directory
+        names within its own root (e.g. a file inside ``"2023 W/Jan/"`` gets
+        virtual category ``W`` from the directory name).  These dir-derived
+        categories are stored in ``_path_dir_cats`` and are consulted alongside
+        filename categories for filtering.
         """
-        self._root = root
+        self._roots = [r for r in roots if r.is_dir()]
         self._known_categories = set(known_categories)
         paths: list[Path] = []
         dates: list[tuple[int, int, int]] = []
+        dir_cats_list: list[set[str]] = []
 
         skip = {"_deleted"}  # internal trash folder — never include
-        for year_dir in sorted(
-            (
-                d for d in root.iterdir()
-                if d.is_dir() and not d.name.startswith(".") and d.name not in skip
-            ),
-            key=lambda d: d.name.lower(),
-        ):
-            for f in _iter_files(year_dir):
+
+        # Collect all immediate subdirs from every root and sort them together
+        all_subdirs: list[tuple[Path, Path]] = []  # (subdir, its_root)
+        for root in self._roots:
+            for d in root.iterdir():
+                if d.is_dir() and not d.name.startswith(".") and d.name not in skip:
+                    all_subdirs.append((d, root))
+        all_subdirs.sort(key=lambda x: x[0].name.lower())
+
+        for sub_dir, root in all_subdirs:
+            for f in _iter_files(sub_dir):
                 ext = f.suffix.lower()
                 if ext in IMAGE_EXTENSIONS:
                     # Skip auto-generated video thumbnails (e.g. foo.mp4.jpg)
@@ -174,20 +192,45 @@ class ImageIndex:
                         continue
                     paths.append(f)
                     dates.append(_extract_date(f))
+                    dir_cats_list.append(self._derive_dir_cats(f, root))
                 elif ext in VIDEO_EXTENSIONS:
                     paths.append(f)
                     dates.append(_extract_date(f))
+                    dir_cats_list.append(self._derive_dir_cats(f, root))
 
         if self._private_func:
-            pairs = [(p, d) for p, d in zip(paths, dates)
-                     if self._private_func(p) == self._private_only]
-            paths = [x[0] for x in pairs]
-            dates = [x[1] for x in pairs]
+            triples = [
+                (p, d, dc)
+                for p, d, dc in zip(paths, dates, dir_cats_list)
+                if self._private_func(p) == self._private_only
+            ]
+            paths = [x[0] for x in triples]
+            dates = [x[1] for x in triples]
+            dir_cats_list = [x[2] for x in triples]
 
         self._all = paths
         self._dates = dates
+        self._path_dir_cats = dict(zip(paths, dir_cats_list))
         self._display_cache = None
         self._build_stem_index()
+
+    def _derive_dir_cats(self, path: Path, root: Path) -> set[str]:
+        """Return category letters found in ancestor directory names between *root* and *path*.
+
+        Applies the same category-token parsing as filenames: a directory named
+        ``"2023 W"`` contributes ``{"W"}``; ``"2023 WH holiday"`` contributes
+        ``{"W", "H"}``.  Only directory components between the file and its scan
+        root are examined (not the root itself).
+        """
+        cats: set[str] = set()
+        try:
+            rel_parts = path.relative_to(root).parts[:-1]  # exclude the filename
+        except ValueError:
+            return cats
+        for part in rel_parts:
+            _, part_cats, _ = parse_filename(part, self._known_categories)
+            cats |= part_cats
+        return cats
 
     # ── display list (with optional filter) ───────────────────────────────────
 
@@ -224,10 +267,18 @@ class ImageIndex:
         """Total number of images, ignoring any active filter."""
         return len(self._all)
 
+    def dir_categories(self, path: Path) -> set[str]:
+        """Return category letters derived from ancestor directory names for *path*."""
+        return self._path_dir_cats.get(path, set())
+
+    def effective_cats(self, path: Path, known_categories: set[str]) -> set[str]:
+        """Return the union of filename categories and directory-derived categories."""
+        _, fname_cats, _ = parse_filename(path.stem, known_categories)
+        return fname_cats | self._path_dir_cats.get(path, set())
+
     def filter_by_category(self, category: str, known_categories: set[str]) -> None:
         def _match(p: Path) -> bool:
-            _, cats, _ = parse_filename(p.stem, known_categories)
-            return category in cats
+            return category in self.effective_cats(p, known_categories)
 
         self.set_filter(_match)
 
@@ -342,6 +393,9 @@ class ImageIndex:
             if not bucket:
                 del self._stem_index[old_key]
         self._stem_index.setdefault(new_key, []).append(new_path)
+        # Dir cats don't change on rename (file stays in same directory)
+        if old_path in self._path_dir_cats:
+            self._path_dir_cats[new_path] = self._path_dir_cats.pop(old_path)
 
     def delete(self, path: Path) -> None:
         """Remove a path from the index after deletion."""
@@ -362,6 +416,7 @@ class ImageIndex:
                 pass
             if not bucket:
                 del self._stem_index[key]
+        self._path_dir_cats.pop(path, None)
 
 
 # ── filename parsing & normalisation ─────────────────────────────────────────
