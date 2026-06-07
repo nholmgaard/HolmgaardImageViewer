@@ -136,7 +136,7 @@ class ImageCache:
         # path → cancel token for the most recently submitted job
         self._tokens:      dict[Path, threading.Event] = {}
         self._lock = threading.Lock()
-        self._pool = _PriorityPool(max_workers=4)
+        self._pool = _PriorityPool(max_workers=8)
 
         # Detect screen resolution once on the main thread.
         self._screen_max: tuple[int, int] = _detect_screen_max()
@@ -406,10 +406,28 @@ class ImageCache:
 
     def _bg_load(self, path: Path, cancel: threading.Event) -> None:
         try:
+            # Phase 1 — thumbnail-resolution decode (~30 ms for JPEG).
+            # For JPEG, QImageReader uses DCT 1/4 or 1/8 subsampling when the
+            # target fits in THUMB_LONG_SIDE, making this ~5× faster than a
+            # full-screen decode.  Storing the result immediately lets
+            # _show_current display something useful within ~30 ms.
+            thumb_fast = _load_at_screen_res(
+                path, (THUMB_LONG_SIDE, THUMB_LONG_SIDE), self.error_queue)
+            with self._lock:
+                if self._tokens.get(path) is not cancel:
+                    return
+                if path not in self._thumb_cache:
+                    self._thumb_cache[path] = thumb_fast
+                    self._thumb_cache.move_to_end(path)
+                    while len(self._thumb_cache) > self.MAX_SIZE_THUMB:
+                        self._thumb_cache.popitem(last=False)
+
+            # Phase 2 — full-resolution decode (~150 ms).
+            if cancel.is_set():
+                return
             img   = _load_at_screen_res(path, self._screen_max, self.error_queue)
             thumb = _make_thumb(img)
             with self._lock:
-                # Discard result if a newer higher-priority job superseded us.
                 if self._tokens.get(path) is not cancel:
                     return
                 self._pending.pop(path, None)
