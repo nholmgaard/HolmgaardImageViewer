@@ -182,7 +182,7 @@ class ImageIndex:
             for d in root.iterdir():
                 if d.is_dir() and not d.name.startswith(".") and d.name not in skip:
                     all_subdirs.append((d, root))
-        all_subdirs.sort(key=lambda x: x[0].name.lower())
+        all_subdirs.sort(key=lambda x: _dir_date_key(x[0].name))
 
         for sub_dir, root in all_subdirs:
             for f in _iter_files(sub_dir):
@@ -505,6 +505,36 @@ def _iter_files(directory: Path):
                 yield from _iter_files(item)
         else:
             yield item
+
+
+def _dir_date_key(name: str) -> tuple[int, int, int, str]:
+    """Sort key for a directory name: (year, month, day, name_lower).
+
+    Extracts the most specific date pattern found anywhere in *name* so that
+    directories like "Bakken 2006" or "USA sommer 2006" sort by year rather
+    than by their leading letter.  Directories with no recognisable date get
+    year=0 and sort before all dated directories.
+    """
+    _YEAR = r"(?:19|20)\d{2}"
+    _MON  = r"(?:0[1-9]|1[0-2])"
+    _DAY  = r"(?:0[1-9]|[12]\d|3[01])"
+    # YYYY-MM-DD
+    m = re.search(rf"(?<!\d)({_YEAR})-({_MON})-({_DAY})(?!\d)", name)
+    if m:
+        return int(m.group(1)), int(m.group(2)), int(m.group(3)), name.lower()
+    # DD-MM-YYYY
+    m = re.search(rf"(?<!\d)({_DAY})-({_MON})-({_YEAR})(?!\d)", name)
+    if m:
+        return int(m.group(3)), int(m.group(2)), int(m.group(1)), name.lower()
+    # YYYY-MM
+    m = re.search(rf"(?<!\d)({_YEAR})-({_MON})(?!\d)", name)
+    if m:
+        return int(m.group(1)), int(m.group(2)), 0, name.lower()
+    # Bare year anywhere in name
+    m = re.search(rf"(?<!\d)({_YEAR})(?!\d)", name)
+    if m:
+        return int(m.group(1)), 0, 0, name.lower()
+    return 0, 0, 0, name.lower()
 
 
 def _extract_date(path: Path) -> tuple[int, int, int]:
