@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import fnmatch
 import re
 from pathlib import Path
@@ -507,17 +508,53 @@ def _iter_files(directory: Path):
 
 
 def _extract_date(path: Path) -> tuple[int, int, int]:
-    """Best-effort extraction of (year, month, day) from a filename."""
+    """Best-effort extraction of (year, month, day).
+
+    Tries in order:
+    1. YYYYMMDD or YYYY-MM-DD in the filename stem (2000–2099).
+    2. Date patterns in ancestor directory names, nearest first:
+       YYYY-MM-DD, DD-MM-YYYY, YYYY-MM, bare YYYY (1900–2099).
+    3. File modification time.
+    """
     name = path.stem
-    # YYYYMMDD (with reasonable bounds)
+    # YYYYMMDD in filename
     m = re.search(r"(?<!\d)(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)", name)
     if m:
         return int(m.group(1)), int(m.group(2)), int(m.group(3))
-    # YYYY-MM-DD
+    # YYYY-MM-DD in filename
     m = re.search(r"(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])", name)
     if m:
         return int(m.group(1)), int(m.group(2)), int(m.group(3))
-    # Fall back to year directory
-    if path.parent.name.isdigit():
-        return int(path.parent.name), 0, 0
-    return 0, 0, 0
+
+    # Search ancestor directory names (nearest first) for year/month hints.
+    # Covers 19xx and 20xx so old scanned photos in dated folders are handled.
+    _YEAR = r"(?:19|20)\d{2}"
+    _MON  = r"(?:0[1-9]|1[0-2])"
+    _DAY  = r"(?:0[1-9]|[12]\d|3[01])"
+    for parent in path.parents:
+        if not parent.name:
+            break
+        pname = parent.name
+        # YYYY-MM-DD  (e.g. "2005-12-20")
+        m = re.search(rf"(?<!\d)({_YEAR})-({_MON})-({_DAY})(?!\d)", pname)
+        if m:
+            return int(m.group(1)), int(m.group(2)), int(m.group(3))
+        # DD-MM-YYYY  (e.g. "17-06-2007, Rom og Giglio")
+        m = re.search(rf"(?<!\d)({_DAY})-({_MON})-({_YEAR})(?!\d)", pname)
+        if m:
+            return int(m.group(3)), int(m.group(2)), int(m.group(1))
+        # YYYY-MM  (e.g. "2001-03 Bergsøe")
+        m = re.search(rf"(?<!\d)({_YEAR})-({_MON})(?!\d)", pname)
+        if m:
+            return int(m.group(1)), int(m.group(2)), 0
+        # Bare year anywhere in name  (e.g. "1997 Ryslinge", "Bakken 2006", "2000 (ca) GRAFIK")
+        m = re.search(rf"(?<!\d)({_YEAR})(?!\d)", pname)
+        if m:
+            return int(m.group(1)), 0, 0
+
+    # Fall back to file modification time
+    try:
+        dt = datetime.datetime.fromtimestamp(path.stat().st_mtime)
+        return dt.year, dt.month, dt.day
+    except OSError:
+        return 0, 0, 0
