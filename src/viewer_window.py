@@ -67,6 +67,7 @@ class ViewerWindow(QMainWindow):
         self._grid_scroll_dir: int    = 0   # last scroll direction: +1, -1, or 0
         self._grid_scroll_streak: int = 0   # consecutive scrolls in same direction
         self._grid_poll_pending: bool = False  # True while a _grid_poll timer is live
+        self._display_pending:  bool = False  # True when showing thumbnail awaiting full-res
 
         self._setup_ui()
         action_log.log_session_start()
@@ -111,6 +112,12 @@ class ViewerWindow(QMainWindow):
         self._error_drain.setInterval(250)
         self._error_drain.timeout.connect(self._drain_cache_errors)
         self._error_drain.start()
+
+        # Refresh single view when a background full-res load completes
+        self._single_refresh = QTimer(self)
+        self._single_refresh.setInterval(50)
+        self._single_refresh.timeout.connect(self._refresh_single_view)
+        self._single_refresh.start()
 
     # ── startup ───────────────────────────────────────────────────────────────
 
@@ -187,9 +194,19 @@ class ViewerWindow(QMainWindow):
             return
 
         path = self.index[self._pos]
-        img = self.cache.get_or_load(path)
 
         if self._stack.currentIndex() == _SINGLE:
+            img = self.cache.get(path)          # non-blocking: full-res only
+            if img is not None:
+                self._display_pending = False
+            else:
+                self.cache.submit_urgent(path)  # make sure background is on it
+                img = self.cache.get_thumb(path)  # show thumbnail while waiting
+                if img is not None:
+                    self._display_pending = True  # refresh timer will upgrade it
+                else:
+                    img = self.cache.get_or_load(path)  # cold start: unavoidable
+                    self._display_pending = False
             self._single.set_image(img)
             self._single.set_path(path)
             self._single.set_video(is_video(path))
@@ -198,6 +215,20 @@ class ViewerWindow(QMainWindow):
             self._refresh_grid()
 
         self._save_position()
+
+    def _refresh_single_view(self) -> None:
+        """Called every 50 ms: upgrade thumbnail → full-res when the background load arrives."""
+        if not self._display_pending:
+            return
+        if self._stack.currentIndex() != _SINGLE or not self.index.display:
+            self._display_pending = False
+            return
+        path = self.index[self._pos]
+        img = self.cache.get(path)
+        if img is not None:
+            self._display_pending = False
+            self._single.set_image(img)
+            self._update_overlay()
 
     def _update_overlay(self) -> None:
         if not self.index.display:

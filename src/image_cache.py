@@ -305,6 +305,11 @@ class ImageCache:
                 return self._thumb_cache[path]
         return None
 
+    def submit_urgent(self, path: Path) -> None:
+        """Ensure *path* is queued at top priority (thread-safe, non-blocking)."""
+        with self._lock:
+            self._submit(path, _PRI_URGENT)
+
     def get_or_load(self, path: Path) -> QImage:
         """Synchronous fallback for cache misses (should be rare in single view)."""
         img = self.get(path)
