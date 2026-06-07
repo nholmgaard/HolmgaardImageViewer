@@ -234,30 +234,40 @@ class ImageCache:
 
         with self._lock:
             if multiplier > 1:
-                # Cancel ALL pending jobs — stale stride positions from the
-                # previous acceleration level (now at the wrong spacing) AND
-                # any NEAR/FAR filler both waste I/O bandwidth that should go
-                # to the positions we will actually land on.  In-flight results
-                # are discarded via the token-identity check in _bg_load.
-                for p in list(self._pending):
-                    tok = self._tokens.pop(p, None)
-                    if tok:
-                        tok.set()
-                self._pending.clear()
+                # Build the new stride-position set before cancelling anything.
+                # Jobs for these paths — even if in-flight — must NOT be cancelled:
+                # their decode results are exactly what we need next, and killing
+                # them causes an endless cancel-and-restart cycle that never lets
+                # a single image finish loading.  Also protect the current position
+                # because _show_current() just submitted it at URGENT.
+                new_stride_paths: set = set()
+                si = pos + direction * actual_stride
+                while (0 <= si < n and submit_lo <= si <= submit_hi):
+                    new_stride_paths.add(image_list[si])
+                    si += direction * actual_stride
 
-                # Submit stride positions at URGENT using the ACTUAL jump size.
-                # For single view (stride == multiplier), also slip pos±(M+1) right
-                # after pos±M so the next acceleration level's first image is decoded
-                # before the rest of the stride sequence.
-                # Single view (M=5):    pos+5, pos+6, pos+10, pos+15, …
-                # Grid (stride=cols=5): pos+5, pos+10, pos+15, …
+                protected = new_stride_paths | {image_list[pos]}
+
+                # Cancel only jobs outside the protected set (stale stride
+                # positions from a previous acceleration level, or NEAR/FAR filler).
+                for p in list(self._pending):
+                    if p not in protected:
+                        tok = self._tokens.pop(p, None)
+                        if tok:
+                            tok.set()
+                        self._pending.pop(p, None)
+
+                # Submit stride positions at URGENT.  Already-pending ones at
+                # URGENT are silently skipped by _submit, so in-flight decodes
+                # from the previous step continue uninterrupted.
                 first = True
                 stride_i = pos + direction * actual_stride
                 while (0 <= stride_i < n and
                        submit_lo <= stride_i <= submit_hi):
                     self._submit(image_list[stride_i], _PRI_URGENT)
                     if first and actual_stride == multiplier:
-                        # Single-view only: next acceleration level's first image.
+                        # Single-view only: pre-load the first image of the next
+                        # acceleration level so it is ready before we reach it.
                         next_level_first = stride_i + direction  # pos ± (M+1)
                         if (0 <= next_level_first < n and
                                 next_level_first != stride_i):
