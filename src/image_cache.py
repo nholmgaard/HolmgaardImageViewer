@@ -59,7 +59,10 @@ from .image_index import VIDEO_EXTENSIONS
 PAGE_STEP = 10
 
 # Grid thumbnails: largest dimension in pixels.
-THUMB_LONG_SIDE = 1024
+# Must stay below camera_width/4 to ensure Qt uses DCT 1/4 subsampling for
+# JPEG (not the slower DCT 1/2).  Common cameras: 3264 px (threshold 816),
+# 4032 px (1008), 4608 px (1152).  800 clears all of them with margin.
+THUMB_LONG_SIDE = 800
 
 # Job priorities — lower number = higher priority.
 _PRI_URGENT = 0
