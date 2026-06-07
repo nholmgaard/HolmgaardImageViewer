@@ -118,8 +118,11 @@ class _PriorityPool:
 class ImageCache:
     """LRU cache with priority-aware background preloading and grid thumbnails."""
 
-    MAX_SIZE_FULL  = 1000   # full-resolution display images
-    MAX_SIZE_THUMB = 3000   # thumbnails (cheaper; keep more for grid scrolling)
+    # At DPR=2 on a 1920×1200 screen, screen_max=3840×2400 → ~35 MB per full-res
+    # QImage.  Keep the full-res cache small so it stays under ~2 GB.
+    # Thumbnails are capped at THUMB_LONG_SIDE (1024 px) → ~2.5 MB each.
+    MAX_SIZE_FULL  = 60    # full-resolution display images  (~2 GB at 35 MB/img)
+    MAX_SIZE_THUMB = 200   # thumbnails                      (~0.5 GB at 2.5 MB/img)
 
     def __init__(self) -> None:
         self.preload_ahead  = PAGE_STEP
@@ -133,7 +136,7 @@ class ImageCache:
         # path → cancel token for the most recently submitted job
         self._tokens:      dict[Path, threading.Event] = {}
         self._lock = threading.Lock()
-        self._pool = _PriorityPool(max_workers=8)
+        self._pool = _PriorityPool(max_workers=4)
 
         # Detect screen resolution once on the main thread.
         self._screen_max: tuple[int, int] = _detect_screen_max()
@@ -387,15 +390,21 @@ class ImageCache:
             self._pending.pop(path, None)
 
     def _bg_load(self, path: Path, cancel: threading.Event) -> None:
-        img   = _load_at_screen_res(path, self._screen_max, self.error_queue)
-        thumb = _make_thumb(img)
-        with self._lock:
-            # Discard result if a newer higher-priority job superseded us.
-            if self._tokens.get(path) is not cancel:
-                return
-            self._pending.pop(path, None)
-            self._tokens.pop(path, None)
-            self._put(path, img, thumb)
+        try:
+            img   = _load_at_screen_res(path, self._screen_max, self.error_queue)
+            thumb = _make_thumb(img)
+            with self._lock:
+                # Discard result if a newer higher-priority job superseded us.
+                if self._tokens.get(path) is not cancel:
+                    return
+                self._pending.pop(path, None)
+                self._tokens.pop(path, None)
+                self._put(path, img, thumb)
+        except Exception as exc:
+            action_log.log("LOAD_ERROR", f"{path.name}: {exc}")
+            with self._lock:
+                self._pending.pop(path, None)
+                self._tokens.pop(path, None)
 
     def _put(self, path: Path, img: QImage, thumb: QImage) -> None:
         self._cache[path] = img
