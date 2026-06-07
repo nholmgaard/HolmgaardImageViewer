@@ -44,6 +44,7 @@ import heapq
 import queue
 import subprocess
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
@@ -122,7 +123,7 @@ class ImageCache:
     # QImage.  Keep the full-res cache small so it stays under ~2 GB.
     # Thumbnails are capped at THUMB_LONG_SIDE (1024 px) → ~2.5 MB each.
     MAX_SIZE_FULL  = 60    # full-resolution display images  (~2 GB at 35 MB/img)
-    MAX_SIZE_THUMB = 200   # thumbnails                      (~0.5 GB at 2.5 MB/img)
+    MAX_SIZE_THUMB = 600   # thumbnails (~1.5 GB): enough to survive back-and-forth cycling
 
     def __init__(self) -> None:
         self.preload_ahead  = PAGE_STEP
@@ -320,6 +321,32 @@ class ImageCache:
         with self._lock:
             self._submit(path, _PRI_URGENT)
 
+    def get_thumb_sync(self, path: Path) -> QImage:
+        """Return a thumbnail, decoding synchronously at thumbnail resolution if not cached.
+
+        For JPEG, Qt uses DCT subsampling at small target sizes so this
+        completes in ~30 ms instead of the ~150 ms needed for a full-screen
+        decode.  Stores the result in the thumbnail cache and leaves the
+        background thread running to produce the full-res version.
+        """
+        t0 = time.monotonic()
+        img = self.get_thumb(path)
+        if img is not None:
+            return img
+        img = _load_at_screen_res(path, (THUMB_LONG_SIDE, THUMB_LONG_SIDE),
+                                   self.error_queue)
+        elapsed = time.monotonic() - t0
+        action_log.log("SYNC_THUMB",
+                       f"{path.name}  {elapsed*1000:.0f}ms"
+                       + ("  SLOW" if elapsed > 0.08 else ""))
+        with self._lock:
+            if path not in self._thumb_cache:
+                self._thumb_cache[path] = img
+                self._thumb_cache.move_to_end(path)
+                while len(self._thumb_cache) > self.MAX_SIZE_THUMB:
+                    self._thumb_cache.popitem(last=False)
+        return img
+
     def get_or_load(self, path: Path) -> QImage:
         """Synchronous fallback for cache misses (should be rare in single view)."""
         img = self.get(path)
@@ -406,13 +433,16 @@ class ImageCache:
 
     def _bg_load(self, path: Path, cancel: threading.Event) -> None:
         try:
+            t0 = time.monotonic()
+
             # Phase 1 — thumbnail-resolution decode (~30 ms for JPEG).
-            # For JPEG, QImageReader uses DCT 1/4 or 1/8 subsampling when the
-            # target fits in THUMB_LONG_SIDE, making this ~5× faster than a
-            # full-screen decode.  Storing the result immediately lets
-            # _show_current display something useful within ~30 ms.
             thumb_fast = _load_at_screen_res(
                 path, (THUMB_LONG_SIDE, THUMB_LONG_SIDE), self.error_queue)
+            t1 = time.monotonic()
+            p1_ms = (t1 - t0) * 1000
+            if p1_ms > 80:
+                action_log.log("SLOW_PHASE1", f"{path.name}  {p1_ms:.0f}ms")
+
             with self._lock:
                 if self._tokens.get(path) is not cancel:
                     return
@@ -427,6 +457,11 @@ class ImageCache:
                 return
             img   = _load_at_screen_res(path, self._screen_max, self.error_queue)
             thumb = _make_thumb(img)
+            t2 = time.monotonic()
+            p2_ms = (t2 - t1) * 1000
+            if p2_ms > 400:
+                action_log.log("SLOW_PHASE2", f"{path.name}  {p2_ms:.0f}ms")
+
             with self._lock:
                 if self._tokens.get(path) is not cancel:
                     return

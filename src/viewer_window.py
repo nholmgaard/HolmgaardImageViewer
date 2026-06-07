@@ -201,12 +201,12 @@ class ViewerWindow(QMainWindow):
                 self._display_pending = False
             else:
                 self.cache.submit_urgent(path)  # make sure background is on it
-                img = self.cache.get_thumb(path)  # show thumbnail while waiting
-                if img is not None:
-                    self._display_pending = True  # refresh timer will upgrade it
-                else:
-                    img = self.cache.get_or_load(path)  # cold start: unavoidable
-                    self._display_pending = False
+                img = self.cache.get_thumb(path)  # fast: thumbnail if ready
+                if img is None:
+                    # Nothing cached at all — decode thumbnail synchronously
+                    # (~30 ms via JPEG DCT subsampling, vs ~150 ms for full-res).
+                    img = self.cache.get_thumb_sync(path)
+                self._display_pending = True   # refresh timer will upgrade to full-res
             self._single.set_image(img)
             self._single.set_path(path)
             self._single.set_video(is_video(path))
@@ -985,6 +985,18 @@ class ViewerWindow(QMainWindow):
             multiplier = self._repeat_count // step + 1
         else:
             multiplier = 1
+
+        # Hard ceiling: 200 images per keypress is plenty for a 70k library.
+        multiplier = min(multiplier, 200)
+
+        # Back-pressure: if we're still showing a thumbnail for the current
+        # image (full-res not yet loaded), hold the multiplier at its previous
+        # level rather than accelerating further.  This couples the navigation
+        # speed to the actual decode rate.
+        prev = getattr(self, "_prev_accel_mult", 1)
+        if self._display_pending and multiplier > prev:
+            multiplier = prev
+        self._prev_accel_mult = multiplier
 
         return max(1, multiplier)
 
