@@ -353,8 +353,11 @@ class ImageCache:
         """Enqueue *path* at *priority*.  Re-enqueues at higher priority if needed.
 
         Caller must hold self._lock.
+        Guards on _cache (full-res), not _thumb_cache: a thumbnail can outlive
+        its full-res entry (thumb cache is 3× larger) and must not prevent
+        reloading the full-res needed for single-view display.
         """
-        if path in self._thumb_cache:
+        if path in self._cache:
             return
         current = self._pending.get(path, 999)
         if priority >= current:
