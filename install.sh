@@ -37,6 +37,7 @@ mkdir -p "${INSTALL_DIR}"
 
 rsync -a --delete \
     --exclude='.venv/'        \
+    --exclude='/venv/'        \
     --exclude='.git/'         \
     --exclude='__pycache__/'  \
     --exclude='*.pyc'         \

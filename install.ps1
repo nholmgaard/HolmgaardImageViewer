@@ -34,7 +34,7 @@ Step "Syncing source to $InstallDir"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 robocopy $ScriptDir $InstallDir /E /PURGE `
-    /XD ".venv" ".git" "__pycache__" "$ScriptDir\Billeder" `
+    /XD ".venv" "venv" ".git" "__pycache__" "$ScriptDir\Billeder" `
     /XF "*.pyc" "*.pyo" "settings.json" "nohup.out" `
     /NP /NFL /NDL | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit code $LASTEXITCODE)" }
