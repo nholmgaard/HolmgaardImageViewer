@@ -497,6 +497,8 @@ EDITING
   Ctrl+C            Copy image to clipboard; copy filenames if grid marks active
   Ctrl+Shift+C      Copy all filtered images to a subdir of the image root
   Ctrl+Z            Undo last rename
+  Ctrl+←  Ctrl+→   Rotate JPEG 90° counter-clockwise / clockwise, saved at once
+                    (lossless: only the EXIF orientation changes)
   Ctrl+G            Go to date…
   F                 Filter by category / filename pattern / exclude pattern
   I                 Toggle info overlay

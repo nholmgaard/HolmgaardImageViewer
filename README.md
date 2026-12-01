@@ -43,6 +43,7 @@ Examples:
 | `Shift+Delete` | Permanently delete |
 | `Tab` | Enter grid view |
 | `Ctrl+Z` | Undo last rename |
+| `Ctrl+←` / `Ctrl+→` | Rotate JPEG counter-clockwise / clockwise, saved at once (also in grid view) |
 | `Ctrl+G` | Go to date… |
 | `F` | Filter dialog |
 | `I` | Toggle info overlay |

@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QClipboard, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget, QWidget
 
-from . import action_log, navigation as nav, prefetch
+from . import action_log, jpeg_rotate, navigation as nav, prefetch
 from .dialogs import (
     CaptionDialog,
     CategoriesDialog,
@@ -780,6 +780,28 @@ class ViewerWindow(QMainWindow):
         self._renamed(old_path, restored_path)
         self._show_current()
 
+    # ── rotation ─────────────────────────────────────────────────────────────
+
+    def _rotate_current(self, clockwise: bool) -> None:
+        """Ctrl+←/→: rotate the current (grid: selected) image and save at once.
+
+        Lossless: only the EXIF orientation changes, see jpeg_rotate.
+        """
+        if not self.index.display:
+            return
+        path = self.index[self._pos]
+        try:
+            old, new = jpeg_rotate.rotate(path, clockwise)
+        except jpeg_rotate.RotateError as exc:
+            self._status_flash(str(exc))
+            action_log.log("ROTATE_FAILED", f"{path.name}: {exc}")
+            return
+        self.cache.invalidate(path)
+        self.cache.get_thumb_sync(path)     # redraw at once, no blank cell
+        self._show_current()
+        direction = "clockwise" if clockwise else "counter-clockwise"
+        action_log.log("ROTATE", f"{direction}  orientation {old}→{new}  {path.name}")
+
     # ── settings dialogs ─────────────────────────────────────────────────────
 
     def _edit_categories(self) -> None:
@@ -906,7 +928,8 @@ class ViewerWindow(QMainWindow):
         self.render_log.key_press(
             _key_name(event), event.isAutoRepeat(), event.timestamp(),
             f"zoom={self._zoom_level}  pos={self._pos}")
-        if self._read_only and key not in NAVIGATION_KEYS.values():
+        if self._read_only and (key not in NAVIGATION_KEYS.values()
+                                or mods & ~Qt.KeyboardModifier.KeypadModifier):
             return
 
         # Any key that propagates out of VideoPlayer stops the video first,
@@ -1060,6 +1083,12 @@ class ViewerWindow(QMainWindow):
             return
 
         if ctrl:
+            if key == Qt.Key.Key_Left:
+                self._rotate_current(clockwise=False)
+                return
+            if key == Qt.Key.Key_Right:
+                self._rotate_current(clockwise=True)
+                return
             if key == Qt.Key.Key_Z:
                 self._undo()
                 return

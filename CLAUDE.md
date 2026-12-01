@@ -60,6 +60,12 @@ Examples:
 - Edits the base portion of the filename; categories and caption are preserved.
 - If the base does not already start with a `YYYYMMDD-HHMMSS` timestamp, one is prepended automatically — sourced from EXIF `DateTimeOriginal`, falling back to file mtime.
 
+### Rotation (Ctrl+← / Ctrl+→)
+- Rotates the current (grid: selected) JPEG 90° counter-clockwise / clockwise and saves immediately.
+- Lossless: only the EXIF `Orientation` tag changes (`src/jpeg_rotate.py`); the compressed image data is never touched, and rotating back restores the file byte for byte. The viewer honours the tag via `QImageReader.setAutoTransform(True)`.
+- JPEG only; other formats show a message. Files with a maker note but no orientation tag are refused rather than risk corrupting the maker note.
+- Not part of Ctrl+Z; rotate the other way to undo.
+
 ### Deletion
 - `Delete` moves to `_deleted/` subfolder (trash). `Shift+Delete` removes permanently.
 - In grid view, mark cells with `Space`, then delete all marked at once. `K` marks all except the selected cell.
@@ -105,6 +111,7 @@ Examples:
 - `src/render_log.py` — debug timing from key press to completely drawn screen
 - `src/key_driver.py` — scripted key input for performance tests
 - `src/image_index.py` — scans year dirs, maintains sorted list, handles filtering and filename parsing
+- `src/jpeg_rotate.py` — lossless rotation via the EXIF orientation tag
 - `src/file_manager.py` — rename, category assignment, caption editing, delete/trash, undo
 - `src/dialogs.py` — all dialogs: GoToDate, Filter, Caption, Setup, Categories, Rename, Help
 - `src/settings_manager.py` — JSON settings persistence (`settings.json` in project root)
@@ -147,6 +154,7 @@ Examples:
 | `F` | Filter by category or pattern |
 | `Ctrl+G` | Go to date |
 | `Ctrl+Z` | Undo last rename |
+| `Ctrl+←` / `Ctrl+→` | Rotate JPEG counter-clockwise / clockwise (lossless, saved at once) |
 | `Ctrl+E` | Edit category definitions |
 | `Escape` | Clear filter or quit |
 | `?` | Help |
