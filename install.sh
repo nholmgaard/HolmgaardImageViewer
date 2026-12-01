@@ -43,6 +43,7 @@ rsync -a --delete \
     --exclude='*.pyo'         \
     --exclude='settings.json' \
     --exclude='nohup.out'     \
+    --exclude='/Billeder/'    \
     "${SCRIPT_DIR}/" "${INSTALL_DIR}/"
 
 # ── 2. virtual environment ────────────────────────────────────────────────────

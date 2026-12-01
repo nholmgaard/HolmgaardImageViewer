@@ -83,10 +83,10 @@ Examples:
 - stdout, stderr, and Qt diagnostic messages are also captured there.
 
 ### Performance design
-- Two-level cache: up to 60 full-res `QImage`s and 600 thumbnail `QImage`s (800 px long side).
+- Two-level cache: up to 60 full-res `QImage`s and 1000 thumbnail `QImage`s (800 px long side).
 - Full-res images are decoded at screen resolution using `QImageReader.setScaledSize()` (DCT subsampling for JPEG/HEIC — fast and memory-efficient).
 - Thumbnails are decoded on background threads; cell-size scaling and `QPixmap` conversion happen on the main thread, only for cells whose image changed.
-- 8 background loader threads. Grid refresh is non-blocking; a 80 ms poll timer fills in cells as thumbnails arrive.
+- Up to 12 background loader threads (one per core, min 4). Grid refresh is non-blocking; a 80 ms poll timer fills in cells as thumbnails arrive.
 - Prefetch follows reachability, not fixed windows: `prefetch.py` lists what is on screen, then what any single key press (arrows, PageUp/Down, zoom, Home/End) would show, then a look-ahead in the direction of travel. It uses the same `navigation.py` functions as the key handlers — change movement there so both stay in step.
 - Each new plan replaces the previous one; running decodes are never cancelled.
 - Measure changes with `--keys` (scripted, read-only runs) and `--debug`; see README.

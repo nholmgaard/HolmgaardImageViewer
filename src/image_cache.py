@@ -21,6 +21,7 @@ Loading model
 from __future__ import annotations
 
 import hashlib
+import os
 import queue
 import subprocess
 import threading
@@ -53,8 +54,13 @@ class ImageCache:
     # At DPR=2 on a 1920×1200 screen, screen_max=3840×2400 → ~35 MB per full-res
     # QImage.  Keep the full-res cache small so it stays under ~2 GB.
     MAX_SIZE_FULL  = 60    # full-resolution display images  (~2 GB at 35 MB/img)
-    MAX_SIZE_THUMB = 600   # thumbnails (~1.5 GB): enough to survive back-and-forth cycling
-    WORKERS        = 8
+    # Thumbnails are at most 800×800 px (≤ 2.6 MB), typically 1.9 MB: ~2 GB in
+    # all.  Large enough that scrolling back over the last ~200 rows of a 5×5
+    # grid finds everything cached.
+    MAX_SIZE_THUMB = 1000
+    # Holding an arrow in a 5×5 grid needs ~150 thumbnails per second; 8
+    # workers only just manage that, 12 keep up (measured on 16 cores).
+    WORKERS        = max(4, min(12, os.cpu_count() or 4))
     # Keep two workers free of slow full decodes so thumbnails never queue
     # behind a wall of them.
     MAX_FULL_JOBS  = WORKERS - 2
