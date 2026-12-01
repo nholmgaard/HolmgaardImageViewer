@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, QRect
+from PySide6.QtCore import Qt, QRect, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QWidget
@@ -16,6 +16,9 @@ class SingleView(QWidget):
 
     _LINE_H = 44   # height of one overlay line (px)
 
+    # Emitted after a paint: (content key, 1 if full resolution else 0, 1)
+    painted = Signal(object, int, int)
+
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
@@ -24,8 +27,10 @@ class SingleView(QWidget):
         self._show_overlay = True
         self._error_text = ""
         self._path_text = ""
+        self._path_name = ""
         self._is_video = False
         self._duplicate_text = ""   # "Also in …" when a stem sibling exists
+        self._final = False         # showing the full-resolution image
 
     @property
     def OVERLAY_HEIGHT(self) -> int:
@@ -34,7 +39,9 @@ class SingleView(QWidget):
 
     # ── public API ────────────────────────────────────────────────────────────
 
-    def set_image(self, image: QImage) -> None:
+    def set_image(self, image: QImage, final: bool = True) -> None:
+        """Show *image*; *final* is False for a stand-in thumbnail."""
+        self._final = final
         self._error_text = ""
         self._pixmap = QPixmap.fromImage(image)
         self.update()
@@ -54,6 +61,7 @@ class SingleView(QWidget):
 
     def set_path(self, path: Optional[Path]) -> None:
         self._path_text = str(path.parent) if path else ""
+        self._path_name = f"{path.parent.name}/{path.name}" if path else ""
         self.update()
 
     def set_video(self, is_video: bool) -> None:
@@ -99,6 +107,9 @@ class SingleView(QWidget):
             self._draw_overlay(painter, w, h)
 
         painter.end()
+
+        if self._pixmap:
+            self.painted.emit(("single", self._path_name), int(self._final), 1)
 
     def _draw_overlay(self, painter: QPainter, w: int, h: int) -> None:
         lh = self._LINE_H

@@ -34,6 +34,8 @@ class GridView(QWidget):
 
     selection_confirmed = Signal(int)   # double-click: open in single view
     cell_clicked        = Signal(int)   # single click: selection changed
+    # Emitted after a paint: (content key, cells showing an image, cells in use)
+    painted             = Signal(object, int, int)
 
     def __init__(self, cols: int = 2, rows: int = 2,
                  parent: Optional[QWidget] = None) -> None:
@@ -82,6 +84,32 @@ class GridView(QWidget):
             return self._images[slot]
         return None
 
+    def set_page(self, items: list[tuple[Optional[QImage], Optional[Path]]],
+                 selected: int) -> None:
+        """Show *items* (one per slot, in order) with *selected* highlighted.
+
+        All cells have the same pixel size, so a pixmap already scaled for an
+        image is reused wherever that image moves to (scrolling a row only
+        scales the newly revealed cells).  Marks follow their image and are
+        dropped when it leaves the screen, so a delete only ever touches what
+        is visible.
+        """
+        old = {path: (img, pix) for img, path, pix
+               in zip(self._images, self._paths, self._pixmaps) if path}
+        for slot in range(self.cell_count):
+            image, path = items[slot] if slot < len(items) else (None, None)
+            previous = old.get(path)
+            if previous and previous[0] is image and previous[1] is not None:
+                pixmap = previous[1]
+            else:
+                pixmap = self._scale(slot, image)
+            self._images[slot]  = image
+            self._paths[slot]   = path
+            self._pixmaps[slot] = pixmap
+        self._marked &= {p for p in self._paths if p}
+        self._selected = max(0, min(self.cell_count - 1, selected))
+        self.update()
+
     def set_slot(self, slot: int, image: Optional[QImage],
                  path: Optional[Path]) -> None:
         if 0 <= slot < self.cell_count:
@@ -95,38 +123,34 @@ class GridView(QWidget):
         self.update()
 
     def toggle_mark(self, slot: Optional[int] = None) -> None:
-        idx = slot if slot is not None else self._selected
-        if idx in self._marked:
-            self._marked.discard(idx)
-        else:
-            self._marked.add(idx)
-        self.update()
+        path = self._paths[slot if slot is not None else self._selected]
+        if path:
+            self._marked ^= {path}
+            self.update()
 
     def mark_all_except(self, keep: int) -> None:
-        self._marked = {i for i in range(self.cell_count)
-                        if i != keep and self._paths[i]}
+        self._marked = {p for i, p in enumerate(self._paths) if p and i != keep}
         self.update()
 
     def clear_marks(self) -> None:
         self._marked.clear()
         self.update()
 
-    def move_selection(self, dcol: int, drow: int) -> None:
-        col = (self._selected % self._cols + dcol) % self._cols
-        row = (self._selected // self._cols + drow) % self._rows
-        self.set_selection(row * self._cols + col)
+    def rename(self, old_path: Path, new_path: Path) -> None:
+        """Keep the cell and its mark when the file is renamed."""
+        self._paths = [new_path if p == old_path else p for p in self._paths]
+        if old_path in self._marked:
+            self._marked = (self._marked - {old_path}) | {new_path}
+        self.update()
 
     @property
     def selected(self) -> int:
         return self._selected
 
     @property
-    def marked_slots(self) -> list[int]:
-        return sorted(self._marked)
-
-    @property
     def marked_paths(self) -> list[Path]:
-        return [self._paths[i] for i in self.marked_slots if self._paths[i]]  # type: ignore[misc]
+        """Marked images, in slot order."""
+        return [p for p in self._paths if p and p in self._marked]
 
     # ── Qt events ─────────────────────────────────────────────────────────────
 
@@ -177,6 +201,11 @@ class GridView(QWidget):
             self._draw_cell(painter, slot, rect)
         painter.end()
 
+        key = ("grid", self._cols, self._selected, tuple(self._paths))
+        used  = sum(1 for p in self._paths if p)
+        ready = sum(1 for p, px in zip(self._paths, self._pixmaps) if p and px)
+        self.painted.emit(key, ready, used)
+
     # ── internals ─────────────────────────────────────────────────────────────
 
     def _reset_slots(self) -> None:
@@ -185,7 +214,7 @@ class GridView(QWidget):
         self._paths:   list[Optional[Path]]    = [None] * n
         self._pixmaps: list[Optional[QPixmap]] = [None] * n
         self._selected = 0
-        self._marked: set[int] = set()
+        self._marked: set[Path] = set()
 
     def _scale(self, slot: int, image: Optional[QImage]) -> Optional[QPixmap]:
         """Pre-scale *image* to fit its cell.  Called once per slot update.
@@ -250,7 +279,7 @@ class GridView(QWidget):
             painter.drawPolygon(triangle)
 
         # ── deletion overlay ───────────────────────────────────────────────
-        if slot in self._marked:
+        if path in self._marked:
             painter.fillRect(img_rect, _DEL_COLOR)
             painter.setPen(QColor(255, 80, 80))
             painter.setFont(_FONT_X)
@@ -284,53 +313,6 @@ class GridView(QWidget):
             if rect.contains(pos):
                 return slot
         return None
-
-    def shift_rows(self, delta: int,
-                   new_items: list[tuple[Optional[QImage], Optional[Path]]]) -> None:
-        """Shift slot content by *delta* rows and fill the newly revealed slots.
-
-        delta > 0  grid scrolled down — existing content shifts up, new row
-                   appears at the bottom.
-        delta < 0  grid scrolled up — existing content shifts down, new row
-                   appears at the top.
-
-        *new_items* is a list of (image, path) for each revealed slot in
-        natural slot order (left-to-right).
-
-        All cells in a uniform grid have the same pixel dimensions, so a
-        pixmap scaled for slot *i* is valid for any other slot after the
-        shift — no re-scaling needed for the carried-over rows.
-        """
-        cols    = self._cols
-        cc      = self.cell_count
-        n_shift = abs(delta) * cols
-
-        if delta > 0:
-            # Shift existing content toward lower slot indices (scroll down).
-            for i in range(cc - n_shift):
-                self._images[i]  = self._images[i + n_shift]
-                self._paths[i]   = self._paths[i + n_shift]
-                self._pixmaps[i] = self._pixmaps[i + n_shift]
-            # Fill newly revealed slots at the bottom.
-            for j, (img, path) in enumerate(new_items):
-                slot = cc - n_shift + j
-                self._images[slot]  = img
-                self._paths[slot]   = path
-                self._pixmaps[slot] = self._scale(slot, img)
-        else:
-            # Shift existing content toward higher slot indices (scroll up).
-            for i in range(cc - 1, n_shift - 1, -1):
-                self._images[i]  = self._images[i - n_shift]
-                self._paths[i]   = self._paths[i - n_shift]
-                self._pixmaps[i] = self._pixmaps[i - n_shift]
-            # Fill newly revealed slots at the top.
-            for j, (img, path) in enumerate(new_items):
-                slot = j
-                self._images[slot]  = img
-                self._paths[slot]   = path
-                self._pixmaps[slot] = self._scale(slot, img)
-
-        self.update()
 
     def _cell_rects(self) -> list[QRect]:
         # Cache is keyed on (width, height, cols, rows) so it is automatically

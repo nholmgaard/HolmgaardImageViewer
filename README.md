@@ -34,7 +34,7 @@ Examples:
 |-----|--------|
 | `→` / `Space` | Next image |
 | `←` / `Backspace` | Previous image |
-| `Page Down / Up` | Jump ±10 |
+| `Page Up / Down` | First image of the later / earlier directory |
 | `Home / End` | First / last image |
 | `R` `W` `H` `T` … | Assign/toggle category (defined in settings) |
 | `Shift` + cat key | Assign category and enter caption |
@@ -61,8 +61,33 @@ Examples:
 | `Delete` | Delete all marked (to trash) |
 | `Shift+Delete` | Delete all marked permanently |
 | `Enter` | Open selected image in single view |
-| `Page Down / Up` | Next / previous group of 4 |
+| `Page Up / Down` | First image of the later / earlier directory |
 | `Tab` / `Escape` | Back to single view |
+
+## Order
+
+Images run from oldest to newest. Directories are sorted by the date in their
+name; within a year, the directory named just by the year (`2026`) comes after
+the specific ones (`2026 - Ulrik Birchs Alle`).
+
+## Debugging and performance tests
+
+`--debug` logs every key press (`KEY`) and when the screen is completely drawn
+(`SHOWN`, with milliseconds since the key; `PAINT` for incomplete frames,
+`SUPERSEDED` when the next key came first).
+
+`--keys` plays a key script, prints latency statistics and exits. It is
+read-only: only navigation keys work, and settings and photo directories are
+not written.
+
+```bash
+python main.py --keys "- - - idle Down*20 idle hold:Down*90 idle PageDown*5" \
+    --start /path/to/image.jpg --log /tmp/perf.log
+# without opening a window on screen, at the pixel size of a 4K display:
+QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 python main.py --window 1920x1200 --keys "…"
+```
+
+The script syntax is described in `src/key_driver.py`.
 
 ## Installation
 

@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QClipboard, QKeyEvent
+from PySide6.QtGui import QClipboard, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget, QWidget
 
-from . import action_log
+from . import action_log, navigation as nav, prefetch
 from .dialogs import (
     CaptionDialog,
     CategoriesDialog,
@@ -23,12 +23,15 @@ from .dialogs import (
 )
 from .file_manager import FileManager, TIMESTAMP_RE, get_image_timestamp
 from .grid_view import GridView
-from .image_cache import ImageCache, PAGE_STEP
+from .image_cache import ImageCache
 from .image_index import (
     CAPTION_FILTER_KEY, DUPLICATE_FILTER_KEY, ImageIndex, VIDEO_FILTER_KEY,
     format_filename, is_video, parse_filename,
 )
 from .exif_overlay import ExifOverlay
+from .key_driver import NAVIGATION_KEYS
+from .navigation import ZOOM_LEVELS, View
+from .render_log import RenderLog
 from .settings_manager import SettingsManager
 from .single_view import SingleView
 from .video_player import VideoPlayer
@@ -38,18 +41,21 @@ _SINGLE = 0
 _GRID   = 1
 _VIDEO  = 2
 
-# Zoom levels: (cols, rows). Index 0 = single view (handled separately).
-ZOOM_LEVELS: list[tuple[int, int]] = [(2, 2), (3, 3), (4, 4), (5, 5)]
+
+def _key_name(event: QKeyEvent) -> str:
+    return QKeySequence(event.keyCombination()).toString() or f"key {event.key()}"
 
 
 class ViewerWindow(QMainWindow):
     """Full-screen image viewer."""
 
-    def __init__(self, settings: SettingsManager) -> None:
+    def __init__(self, settings: SettingsManager, read_only: bool = False,
+                 screen_max: Optional[tuple[int, int]] = None) -> None:
         super().__init__()
         self.settings = settings
+        self._read_only = read_only   # only navigation keys are accepted
         self.index = ImageIndex()
-        self.cache = ImageCache()
+        self.cache = ImageCache(screen_max)
         self.file_mgr = FileManager(settings.categories)
 
         self._pos = 0           # current index into index.display
@@ -63,9 +69,11 @@ class ViewerWindow(QMainWindow):
         self._repeat_last_t: float = 0.0  # monotonic time of last auto-repeat
         self._repeat_interval: float = 0.0  # measured inter-repeat interval (s)
 
-        # Grid directional-scroll streak (for progressive preload depth)
-        self._grid_scroll_dir: int    = 0   # last scroll direction: +1, -1, or 0
-        self._grid_scroll_streak: int = 0   # consecutive scrolls in same direction
+        # What the prefetcher needs to know about the latest movement
+        self._direction: int = 1   # +1 towards newer, -1 towards older
+        self._stride: int    = 1   # single-view step of the held key
+
+        self.render_log = RenderLog()
         self._grid_poll_pending: bool = False  # True while a _grid_poll timer is live
         self._display_pending:  bool = False  # True when showing thumbnail awaiting full-res
 
@@ -95,6 +103,8 @@ class ViewerWindow(QMainWindow):
 
         self._grid.selection_confirmed.connect(self._on_grid_confirmed)
         self._grid.cell_clicked.connect(self._on_grid_cell_clicked)
+        self._grid.painted.connect(self.render_log.painted)
+        self._single.painted.connect(self.render_log.painted)
 
         # ExifOverlay must be a child of the central widget (stack), not the
         # QMainWindow itself, so that raise_() correctly brings it above the
@@ -174,7 +184,6 @@ class ViewerWindow(QMainWindow):
             self._pos = 0
 
         self._show_current()
-        self.cache.preload_around(self._pos, self.index.display)
 
     def _apply_saved_filter(self) -> None:
         cats         = self.settings.filter_categories
@@ -197,20 +206,20 @@ class ViewerWindow(QMainWindow):
 
         if self._stack.currentIndex() == _SINGLE:
             img = self.cache.get(path)          # non-blocking: full-res only
-            if img is not None:
-                self._display_pending = False
-            else:
-                self.cache.submit_urgent(path)  # make sure background is on it
+            final = img is not None
+            if not final:
+                self._update_prefetch()           # puts this image first in line
                 img = self.cache.get_thumb(path)  # fast: thumbnail if ready
                 if img is None:
                     # Nothing cached at all — decode thumbnail synchronously
-                    # (~30 ms via JPEG DCT subsampling, vs ~150 ms for full-res).
+                    # (tens of ms via JPEG DCT subsampling, much less than full-res).
                     img = self.cache.get_thumb_sync(path)
-                self._display_pending = True   # refresh timer will upgrade to full-res
-            self._single.set_image(img)
+            self._display_pending = not final     # refresh timer upgrades to full-res
             self._single.set_path(path)
+            self._single.set_image(img, final)
             self._single.set_video(is_video(path))
             self._update_overlay()
+            self._update_prefetch()
         else:
             self._refresh_grid()
 
@@ -264,123 +273,56 @@ class ViewerWindow(QMainWindow):
         else:
             self._single.set_duplicate("")
 
+    # ── view state & prefetch ─────────────────────────────────────────────────
+
+    def _view(self) -> View:
+        return View(self._pos, self._grid_offset if self._zoom_level else 0,
+                    self._zoom_level)
+
+    def _move_to(self, view: View) -> bool:
+        """Adopt the position of *view* (same zoom level).  False if unchanged."""
+        if view == self._view():
+            return False
+        if view.pos != self._pos:
+            self._direction = 1 if view.pos > self._pos else -1
+        self._pos = view.pos
+        self._grid_offset = view.offset
+        return True
+
+    def _update_prefetch(self) -> None:
+        """Tell the cache what the next key press could make visible."""
+        display = self.index.display
+        wants = prefetch.plan(self._view(), len(display), self.index.dir_starts,
+                              self._direction, self._stride)
+        self.cache.want([(display[i], level) for i, level in wants])
+
+    # ── grid display ──────────────────────────────────────────────────────────
+
     def _refresh_grid(self) -> None:
-        n   = len(self.index.display)
-        cc  = self._grid.cell_count
+        n = len(self.index.display)
+        # A new filter or date jump can move the selection off the page.
+        if not self._grid_offset <= self._pos < self._grid_offset + self._grid.cell_count:
+            self._grid_offset = (self._pos // self._grid.cols) * self._grid.cols
+        # Plan first so the loaders start on the visible cells straight away.
+        self._update_prefetch()
+        items: list[tuple] = []
         any_missing = False
-        visible_paths: list = []
-        for slot in range(cc):
-            di = self._grid_offset + slot
+        for di in range(self._grid_offset, self._grid_offset + self._grid.cell_count):
             if di < n:
                 path = self.index[di]
-                visible_paths.append(path)
-                # Non-blocking: use cached thumbnail if available; show
+                # Non-blocking: use cached thumbnail if available; show a
                 # placeholder otherwise and let the background loader fill it in.
                 img = self.cache.get_thumb(path)
-                if img is None:
-                    any_missing = True
-                self._grid.set_slot(slot, img, path)
+                any_missing = any_missing or img is None
+                items.append((img, path))
             else:
-                self._grid.set_slot(slot, None, None)
-        sel = max(0, min(cc - 1, self._pos - self._grid_offset))
-        self._grid.set_selection(sel)
-        # Urgently load whatever is currently on screen, then fill the look-ahead.
-        self.cache.preload_urgent(visible_paths)
-        ahead = max(self.cache.preload_ahead, cc * 2)
-        self.cache.preload_around(self._pos, self.index.display,
-                                  ahead=ahead, behind=max(self.cache.preload_behind, cc))
+                items.append((None, None))
+        self._grid.set_page(items, self._pos - self._grid_offset)
         self._grid.set_status(self._pos + 1, n, self.index.is_filtered,
-                                  self.index.total_count)
+                              self.index.total_count)
 
         # If some cells are still loading, poll until they arrive
         if any_missing:
-            self._schedule_grid_poll()
-
-    def _grid_scroll_partial(self, delta_rows: int) -> None:
-        """Shift the grid by exactly one row using GridView.shift_rows().
-
-        Only the single newly revealed row (cols cells) is scaled on the main
-        thread.  The other rows × cols pixmaps are reused as-is — all cells in
-        a uniform grid have identical dimensions so shifting is valid.
-
-        delta_rows > 0  scrolled down; new row appears at the bottom.
-        delta_rows < 0  scrolled up;   new row appears at the top.
-
-        self._grid_offset and self._pos must already be updated by the caller.
-        """
-        cols      = self._grid.cols
-        cc        = self._grid.cell_count
-        n         = len(self.index.display)
-        direction = 1 if delta_rows > 0 else -1
-
-        # ── directional streak tracking ───────────────────────────────────
-        if direction == self._grid_scroll_dir:
-            self._grid_scroll_streak = min(self._grid_scroll_streak + 1, 200)
-        else:
-            self._grid_scroll_dir    = direction
-            self._grid_scroll_streak = 1
-
-        # ── collect new-row thumbnails ────────────────────────────────────
-        if delta_rows > 0:
-            new_items: list[tuple] = []
-            for j in range(cols):
-                di = self._grid_offset + (cc - cols) + j
-                if di < n:
-                    path = self.index[di]
-                    img  = self.cache.get_thumb(path)
-                    new_items.append((img, path))
-                else:
-                    new_items.append((None, None))
-        else:
-            new_items = []
-            for j in range(cols):
-                di = self._grid_offset + j
-                if di < n:
-                    path = self.index[di]
-                    img  = self.cache.get_thumb(path)
-                    new_items.append((img, path))
-                else:
-                    new_items.append((None, None))
-
-        self._grid.shift_rows(delta_rows, new_items)
-
-        sel = max(0, min(cc - 1, self._pos - self._grid_offset))
-        self._grid.set_selection(sel)
-
-        # Urgently prioritise the revealed row so it loads before look-ahead.
-        urgent = [path for _img, path in new_items if path is not None]
-        if urgent:
-            self.cache.preload_urgent(urgent)
-
-        # ── directional preload with grid-size-aware depth ────────────────
-        # Base multiplier covers 2 full grid pages; grows by 1 per 10 rows
-        # of continuous same-direction scrolling.  This ensures:
-        #   2×2 → look ≥ 10   (PAGE_STEP)
-        #   3×3 → look ≥ 20
-        #   4×4 → look ≥ 40
-        #   5×5 → look ≥ 50
-        # and cancels stale jobs from a previous direction immediately.
-        base_mult   = max(1, cc * 2 // PAGE_STEP)
-        streak_mult = self._grid_scroll_streak // 10
-        multiplier  = min(base_mult + streak_mult, 15)
-        # stride=cols: urgent preload targets actual next rows (pos+cols, pos+2*cols, …)
-        # not the wrong positions that result from using multiplier as stride
-        self.cache.preload_directional(self._pos, self.index.display,
-                                       direction, multiplier, stride=cols)
-
-        self._grid.set_status(self._pos + 1, n, self.index.is_filtered,
-                                  self.index.total_count)
-
-        miss_count = sum(1 for img, path in new_items
-                         if img is None and path is not None)
-        action_log.log("GRID_SCROLL",
-                       f"dir={'+' if direction > 0 else '-'} "
-                       f"streak={self._grid_scroll_streak} "
-                       f"mult={multiplier} "
-                       f"miss={miss_count}/{cols} "
-                       f"pos={self._pos}")
-
-        if miss_count:
             self._schedule_grid_poll()
 
     def _schedule_grid_poll(self) -> None:
@@ -421,67 +363,79 @@ class ViewerWindow(QMainWindow):
 
     # ── navigation ────────────────────────────────────────────────────────────
 
-    def _navigate(self, delta: int) -> None:
+    def _navigate(self, delta: int, stride: int = 1) -> None:
+        """Single view: move *delta* images; *stride* is the held-key step."""
         n = len(self.index.display)
         if not n:
             return
-        self._pos = max(0, min(n - 1, self._pos + delta))
+        self._stride = stride
+        self._move_to(nav.step(self._view(), delta, n))
+        # Direction follows the key even when already at an end of the list.
+        self._direction = 1 if delta > 0 else -1
         self._show_current()
-        multiplier = max(1, abs(delta))
-        direction  = 1 if delta > 0 else -1
-        # Always use directional preload — even at multiplier=1 this cancels
-        # stale jobs from a previous opposite-direction run, ending the
-        # warm-up delay that otherwise persists until all queued backward jobs
-        # drain through the thread pool.
-        self.cache.preload_directional(self._pos, self.index.display,
-                                       direction, multiplier)
         action_log.log("NAVIGATE", f"pos={self._pos}  {self.index[self._pos].name}")
+
+    def _jump_directory(self, direction: int) -> None:
+        """PageUp / PageDown: first image of the later / earlier directory."""
+        n = len(self.index.display)
+        if not n:
+            return
+        self._stride = 1
+        view = nav.jump_dir(self._view(), direction, self.index.dir_starts, n)
+        if not self._move_to(view):
+            return
+        self._direction = direction
+        if self._zoom_level:
+            self._grid.clear_marks()
+        self._show_current()
+        path = self.index[self._pos]
+        action_log.log("DIRECTORY", f"pos={self._pos}  {path.parent.name}/{path.name}")
+
+    def _jump_end(self, view: View) -> None:
+        """Home / End."""
+        if not self.index.display:
+            return
+        self._stride = 1
+        if self._move_to(view):
+            self._show_current()
+            action_log.log("NAVIGATE", f"pos={self._pos}  {self.index[self._pos].name}")
 
     # ── zoom ──────────────────────────────────────────────────────────────────
 
     def _zoom(self, direction: int) -> None:
         """direction: +1 = zoom out (more images), -1 = zoom in (fewer)."""
-        new_level = max(0, min(len(ZOOM_LEVELS), self._zoom_level + direction))
-        if new_level == self._zoom_level:
+        self._set_zoom(self._zoom_level + direction)
+
+    def _set_zoom(self, level: int) -> None:
+        view = nav.zoom_to(self._view(), level)
+        if view.level == self._zoom_level:
             return
-        self._zoom_level = new_level
-        if new_level == 0:
+        self._stride = 1
+        self._zoom_level = view.level
+        if view.level == 0:
             self._exit_grid()
             action_log.log("ZOOM", "single view")
         else:
-            cols, rows = ZOOM_LEVELS[new_level - 1]
+            cols, rows = ZOOM_LEVELS[view.level - 1]
+            self._grid_offset = view.offset
             self._grid.set_grid_size(cols, rows)
             self._enter_grid()
             action_log.log("ZOOM", f"{cols}x{rows} grid")
 
     def _tab_toggle(self) -> None:
         """Tab: toggle between single view and 2×2 grid."""
-        if self._stack.currentIndex() == _SINGLE:
-            self._zoom_level = 1
-            cols, rows = ZOOM_LEVELS[0]
-            self._grid.set_grid_size(cols, rows)
-            self._enter_grid()
-        else:
-            self._zoom_level = 0
-            self._exit_grid()
+        self._set_zoom(0 if self._zoom_level else 1)
 
     # ── view switching ────────────────────────────────────────────────────────
 
     def _enter_grid(self) -> None:
-        cc = self._grid.cell_count
-        self._grid_offset = (self._pos // cc) * cc
-        self._grid_scroll_dir = 0
-        self._grid_scroll_streak = 0
         self._grid.clear_marks()
-        self._refresh_grid()
-        n = len(self.index.display)
-        for slot in range(cc):
-            di = self._grid_offset + slot
-            if di < n:
-                self.cache.preload_around(di, self.index.display)
         self._stack.setCurrentIndex(_GRID)
+        self._refresh_grid()
+        self._save_position()
 
     def _exit_grid(self) -> None:
+        self._zoom_level = 0
         self._stack.setCurrentIndex(_SINGLE)
         self._show_current()
 
@@ -495,17 +449,16 @@ class ViewerWindow(QMainWindow):
         self._stack.setCurrentIndex(_SINGLE)
         self.setFocus()
 
-    # ── grid position helper ──────────────────────────────────────────────────
+    # ── renaming ─────────────────────────────────────────────────────────────
 
-    def _sync_pos(self) -> None:
-        """Keep self._pos aligned with the selected grid cell when in grid view."""
-        if self._stack.currentIndex() == _GRID:
-            self._pos = self._grid_offset + self._grid.selected
+    def _renamed(self, old_path: Path, new_path: Path) -> None:
+        self.cache.rename(old_path, new_path)
+        self.index.rename(old_path, new_path)
+        self._grid.rename(old_path, new_path)
 
     # ── category / caption ───────────────────────────────────────────────────
 
     def _assign_category(self, cat: str, prompt_caption: bool = False) -> None:
-        self._sync_pos()
         if not self.index.display:
             return
         old_path = self.index[self._pos]
@@ -526,8 +479,7 @@ class ViewerWindow(QMainWindow):
             return
 
         if new_path != old_path:
-            self.cache.rename(old_path, new_path)
-            self.index.rename(old_path, new_path)
+            self._renamed(old_path, new_path)
             action_log.log("CATEGORY", f"{old_path.name} → {new_path.name}")
         else:
             action_log.log("CATEGORY", f"no change  {old_path.name}")
@@ -542,7 +494,6 @@ class ViewerWindow(QMainWindow):
             self._grid_arrow(1, 0)
 
     def _edit_caption(self) -> None:
-        self._sync_pos()
         if not self.index.display:
             return
         path = self.index[self._pos]
@@ -559,8 +510,7 @@ class ViewerWindow(QMainWindow):
             QMessageBox.warning(self, "Rename failed", str(exc))
             return
         if new_path != path:
-            self.cache.rename(path, new_path)
-            self.index.rename(path, new_path)
+            self._renamed(path, new_path)
             action_log.log("CAPTION", f"{path.name} → {new_path.name}")
         for old_mistake in fixed_mistakes:
             self.cache.invalidate(old_mistake)
@@ -593,7 +543,6 @@ class ViewerWindow(QMainWindow):
                 self.index.delete(comp)   # no-op if correct companion (not in index)
         self._pos = min(self._pos, max(0, len(self.index) - 1))
         self._show_current()
-        self.cache.preload_around(self._pos, self.index.display)
         action_log.log("DELETE", f"{'permanent' if permanent else 'trash'}  {path.name}")
 
     def _delete_grid_marked(self, permanent: bool = False) -> None:
@@ -642,7 +591,6 @@ class ViewerWindow(QMainWindow):
             self._grid_offset = max(0, min(n - cc, (self._pos // cc) * cc))
 
         self._refresh_grid()
-        self.cache.preload_around(self._pos, self.index.display)
         deleted = [p.name for p in paths]
         action_log.log("DELETE_GRID", f"{'permanent' if permanent else 'trash'}  {deleted}")
 
@@ -655,7 +603,6 @@ class ViewerWindow(QMainWindow):
         prepended (from EXIF DateTimeOriginal, or file mtime as fallback).
         Category and caption are preserved.
         """
-        self._sync_pos()
         if not self.index.display:
             return
         path = self.index[self._pos]
@@ -680,8 +627,7 @@ class ViewerWindow(QMainWindow):
             QMessageBox.warning(self, "Rename failed", str(exc))
             return
 
-        self.cache.rename(path, new_path)
-        self.index.rename(path, new_path)
+        self._renamed(path, new_path)
         self._show_current()
         action_log.log("RENAME", f"{path.name} → {new_path.name}")
         for old_mistake in fixed_mistakes:
@@ -793,7 +739,6 @@ class ViewerWindow(QMainWindow):
 
         self._pos = self.index.find_path(current_path) if current_path else 0
         self._show_current()
-        self.cache.preload_around(self._pos, self.index.display)
         action_log.log("FILTER",
                        f"cats={cats!r} pat={pat!r} "
                        f"excl_cats={exclude_cats!r} excl_pat={exclude_pat!r} "
@@ -820,8 +765,9 @@ class ViewerWindow(QMainWindow):
             return
         y, m, d = dlg.selected_date
         self._pos = self.index.find_by_date(y, m, d)
+        if self._zoom_level:
+            self._grid_offset = self._pos
         self._show_current()
-        self.cache.preload_around(self._pos, self.index.display)
 
     # ── undo ─────────────────────────────────────────────────────────────────
 
@@ -831,8 +777,7 @@ class ViewerWindow(QMainWindow):
             self._status_flash("Nothing to undo")
             return
         old_path, restored_path = result
-        self.cache.rename(old_path, restored_path)
-        self.index.rename(old_path, restored_path)
+        self._renamed(old_path, restored_path)
         self._show_current()
 
     # ── settings dialogs ─────────────────────────────────────────────────────
@@ -861,79 +806,15 @@ class ViewerWindow(QMainWindow):
     # ── grid arrow navigation ─────────────────────────────────────────────────
 
     def _grid_arrow(self, dcol: int, drow: int) -> None:
-        """Move the grid selection.  The grid scrolls only vertically (by rows).
-
-        Left/right arrows wrap to the previous/next row when at an edge;
-        up/down arrows scroll the window when at the top/bottom edge.
-        """
-        cols = self._grid.cols
-        rows = self._grid.rows
-        sel  = self._grid.selected
-        col  = sel % cols
-        row  = sel // cols
-        n    = len(self.index.display)
-        cc   = self._grid.cell_count
-
-        if dcol == 1:
-            if col < cols - 1:
-                # Interior → move right
-                self._grid.move_selection(1, 0)
-                self._pos = self._grid_offset + self._grid.selected
-            elif row < rows - 1:
-                # Right edge, not bottom row → wrap to first col of next row
-                new_sel = (row + 1) * cols
-                if self._grid_offset + new_sel < n:
-                    self._grid.set_selection(new_sel)
-                    self._pos = self._grid_offset + new_sel
-            else:
-                # Bottom-right corner → scroll down one row, land at first col
-                if self._grid_offset + cc < n:
-                    self._grid_offset = min(self._grid_offset + cols, max(0, n - cc))
-                    new_sel = (rows - 1) * cols
-                    self._pos = min(n - 1, self._grid_offset + new_sel)
-                    self._grid_scroll_partial(1)
-
-        elif dcol == -1:
-            if col > 0:
-                # Interior → move left
-                self._grid.move_selection(-1, 0)
-                self._pos = self._grid_offset + self._grid.selected
-            elif row > 0:
-                # Left edge, not top row → wrap to last col of previous row
-                new_sel = (row - 1) * cols + (cols - 1)
-                self._grid.set_selection(new_sel)
-                self._pos = self._grid_offset + new_sel
-            else:
-                # Top-left corner → scroll up one row, land at last col
-                if self._grid_offset >= cols:
-                    self._grid_offset -= cols
-                    new_sel = cols - 1
-                    self._pos = self._grid_offset + new_sel
-                    self._grid_scroll_partial(-1)
-
-        elif drow == -1:
-            if row > 0:
-                # Interior → move up
-                self._grid.move_selection(0, -1)
-                self._pos = self._grid_offset + self._grid.selected
-            else:
-                # Top edge → scroll up one row
-                if self._grid_offset >= cols:
-                    self._grid_offset -= cols
-                    self._pos = self._grid_offset + sel
-                    self._grid_scroll_partial(-1)
-
-        elif drow == 1:
-            if row < rows - 1:
-                # Interior → move down
-                self._grid.move_selection(0, 1)
-                self._pos = self._grid_offset + self._grid.selected
-            else:
-                # Bottom edge → scroll down one row
-                if self._grid_offset + sel + 1 < n:
-                    self._grid_offset = min(self._grid_offset + cols, max(0, n - cc))
-                    self._pos = min(n - 1, self._grid_offset + sel)
-                    self._grid_scroll_partial(1)
+        """Move the grid selection, scrolling by rows when it leaves the page."""
+        old_offset = self._grid_offset
+        view = nav.grid_arrow(self._view(), dcol, drow, len(self.index.display))
+        if not self._move_to(view):
+            return
+        self._refresh_grid()
+        if self._grid_offset != old_offset:
+            action_log.log("GRID_SCROLL",
+                           f"offset={self._grid_offset}  pos={self._pos}")
 
     # ── keyboard handling ─────────────────────────────────────────────────────
 
@@ -1006,11 +887,11 @@ class ViewerWindow(QMainWindow):
             self._repeat_count    = 0
             self._repeat_last_t   = 0.0
             self._repeat_interval = 0.0
-            # Fill the inter-stride gaps that were skipped during acceleration
-            # so that nearby images are ready if the user now browses slowly.
-            if (self._stack.currentIndex() == _SINGLE
-                    and len(self.index.display)):
-                self.cache.preload_around(self._pos, self.index.display)
+            self.render_log.key_release(_key_name(event))
+            # The next press starts at one step again: re-plan around that.
+            if self._stride != 1 and self.index.display:
+                self._stride = 1
+                self._update_prefetch()
         super().keyReleaseEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # type: ignore[override]
@@ -1021,6 +902,12 @@ class ViewerWindow(QMainWindow):
         ctrl = mods == Qt.KeyboardModifier.ControlModifier
 
         in_grid  = self._stack.currentIndex() == _GRID
+
+        self.render_log.key_press(
+            _key_name(event), event.isAutoRepeat(), event.timestamp(),
+            f"zoom={self._zoom_level}  pos={self._pos}")
+        if self._read_only and key not in NAVIGATION_KEYS.values():
+            return
 
         # Any key that propagates out of VideoPlayer stops the video first,
         # then falls through to be handled as normal single-view navigation.
@@ -1080,68 +967,48 @@ class ViewerWindow(QMainWindow):
                     self._grid.mark_all_except(self._grid.selected)
                     return
                 if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                    self._pos = min(
-                        len(self.index) - 1,
-                        max(0, self._grid_offset + self._grid.selected),
-                    )
-                    self._zoom_level = 0
-                    self._exit_grid()
-                    return
-                if key == Qt.Key.Key_PageDown:
-                    cc = self._grid.cell_count
-                    step = cc * self._accel_multiplier(key, event)
-                    self._grid_offset = min(
-                        self._grid_offset + step, max(0, len(self.index) - cc)
-                    )
-                    self._pos = self._grid_offset
-                    self._refresh_grid()
+                    self._set_zoom(0)
                     return
                 if key == Qt.Key.Key_PageUp:
-                    cc = self._grid.cell_count
-                    step = cc * self._accel_multiplier(key, event)
-                    self._grid_offset = max(0, self._grid_offset - step)
-                    self._pos = self._grid_offset
-                    self._refresh_grid()
+                    self._jump_directory(1)
+                    return
+                if key == Qt.Key.Key_PageDown:
+                    self._jump_directory(-1)
                     return
                 if key == Qt.Key.Key_End:
-                    n = len(self.index)
-                    cc = self._grid.cell_count
-                    self._pos = max(0, n - 1)
-                    self._grid_offset = max(0, n - cc)
-                    self._refresh_grid()
+                    self._jump_end(nav.end(self._view(), len(self.index)))
                     return
                 if key == Qt.Key.Key_Home:
-                    self._pos = 0
-                    self._grid_offset = 0
-                    self._refresh_grid()
+                    self._jump_end(nav.home(self._view(), len(self.index)))
                     return
             if shift and key == Qt.Key.Key_Delete:
                 self._delete_grid_marked(permanent=True)
                 return
             if key in (Qt.Key.Key_Tab, Qt.Key.Key_Escape):
-                self._zoom_level = 0
-                self._exit_grid()
+                self._set_zoom(0)
                 return
 
         # ── single-view shortcuts ─────────────────────────────────────────
         if no_mod:
             if key in (Qt.Key.Key_Right, Qt.Key.Key_Down, Qt.Key.Key_Space):
-                self._navigate(self._accel_multiplier(key, event))
+                m = self._accel_multiplier(key, event)
+                self._navigate(m, m)
                 return
-            if key in (Qt.Key.Key_Left, Qt.Key.Key_Up):
-                self._navigate(-self._accel_multiplier(key, event))
-                return
-            if key == Qt.Key.Key_PageDown:
-                self._navigate(10 * self._accel_multiplier(key, event))
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_Up, Qt.Key.Key_Backspace):
+                m = self._accel_multiplier(key, event)
+                self._navigate(-m, m)
                 return
             if key == Qt.Key.Key_PageUp:
-                self._navigate(-10 * self._accel_multiplier(key, event))
+                self._jump_directory(1)
+                return
+            if key == Qt.Key.Key_PageDown:
+                self._jump_directory(-1)
                 return
             if key == Qt.Key.Key_Home:
-                self._navigate(-len(self.index))
+                self._jump_end(nav.home(self._view(), len(self.index)))
                 return
             if key == Qt.Key.Key_End:
-                self._navigate(len(self.index))
+                self._jump_end(nav.end(self._view(), len(self.index)))
                 return
             if key == Qt.Key.Key_Tab:
                 self._tab_toggle()
@@ -1312,14 +1179,20 @@ class ViewerWindow(QMainWindow):
         event.accept()
 
     def _on_grid_cell_clicked(self, slot: int) -> None:
-        """Single click: keep self._pos aligned with the selected cell."""
-        self._pos = min(len(self.index) - 1, max(0, self._grid_offset + slot))
+        """Single click: select the clicked image (blank cells select the last)."""
+        if not self.index.display:
+            return
+        view = View(min(len(self.index) - 1, max(0, self._grid_offset + slot)),
+                    self._grid_offset, self._zoom_level)
+        if not self._move_to(view):
+            self._grid.set_selection(self._pos - self._grid_offset)
+            return
+        self._refresh_grid()
 
     def _on_grid_confirmed(self, slot: int) -> None:
         """Double-click on a grid cell: jump to that image in single view."""
-        self._pos = min(len(self.index) - 1, max(0, self._grid_offset + slot))
-        self._zoom_level = 0
-        self._exit_grid()
+        self._on_grid_cell_clicked(slot)
+        self._set_zoom(0)
 
     # ── lifecycle ─────────────────────────────────────────────────────────────
 

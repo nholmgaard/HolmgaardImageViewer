@@ -3,6 +3,7 @@
 
 import argparse
 import sys
+import tempfile
 import termios
 import traceback
 from pathlib import Path
@@ -10,10 +11,11 @@ from pathlib import Path
 # Allow running directly from the project root
 sys.path.insert(0, str(Path(__file__).parent))
 
-from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+from PySide6.QtCore import QTimer, QtMsgType, qInstallMessageHandler
 from PySide6.QtWidgets import QApplication
 
-from src import action_log
+from src import action_log, image_cache
+from src.key_driver import KeyDriver, parse_script
 from src.settings_manager import SettingsManager
 from src.viewer_window import ViewerWindow
 
@@ -81,7 +83,7 @@ def _parse_args() -> argparse.Namespace:
         epilog=(
             "Keyboard shortcuts (while running):\n"
             "  → / ← / Space / Backspace  navigate images\n"
-            "  PageDown / PageUp           jump ±10\n"
+            "  PageUp / PageDown           later / earlier directory\n"
             "  Tab                         toggle 2×2 grid\n"
             "  - / +                       zoom grid out / in\n"
             "  R / W / H / T / …          toggle category\n"
@@ -103,6 +105,34 @@ def _parse_args() -> argparse.Namespace:
         "--root",
         metavar="DIR",
         help="open DIR as the photo root instead of the path saved in settings",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="log every key press and when images are completely shown",
+    )
+    parser.add_argument(
+        "--keys",
+        metavar="SCRIPT",
+        help="performance test: play a key script (e.g. \"- - - idle Down*20 idle\"), "
+             "print timing statistics and exit.  Read-only: only navigation keys "
+             "work and settings are not saved.  Implies --debug.  "
+             "See src/key_driver.py for the syntax.",
+    )
+    parser.add_argument(
+        "--start",
+        metavar="PATH",
+        help="open at this image instead of the last viewed one",
+    )
+    parser.add_argument(
+        "--window",
+        metavar="WxH",
+        help="run in a window of this size instead of full screen",
+    )
+    parser.add_argument(
+        "--log",
+        metavar="FILE",
+        help=f"write the action log to FILE (default {action_log.LOG_PATH})",
     )
     parser.add_argument(
         "--show-settings",
@@ -131,6 +161,23 @@ def main() -> None:
         import json as _json
         print(_json.dumps(SettingsManager()._data, indent=2, ensure_ascii=False))
         sys.exit(0)
+
+    steps = None
+    if args.keys is not None:
+        try:
+            steps = parse_script(args.keys)
+        except ValueError as exc:
+            sys.exit(str(exc))
+    size = None
+    if args.window:
+        try:
+            size = tuple(int(v) for v in args.window.lower().split("x"))
+            width, height = size
+        except ValueError:
+            sys.exit(f"--window expects WxH, got {args.window!r}")
+    if args.log:
+        action_log.LOG_PATH = Path(args.log).expanduser().resolve()
+    action_log.set_debug(args.debug or steps is not None)
 
     # Redirect stdout/stderr to the log (keep originals for terminal pass-through).
     sys.stdout = _LogStream("STDOUT", sys.stdout)
@@ -165,10 +212,38 @@ def main() -> None:
         settings.private_exclude_patterns = ""
     if args.show_private_only:
         settings.show_private_only = True
-    window = ViewerWindow(settings)
-    window.showFullScreen()
+    if args.start:
+        settings.last_image_path = str(Path(args.start).expanduser().resolve())
+    video_tmp = None
+    if steps is not None:
+        settings.read_only = True
+        video_tmp = tempfile.TemporaryDirectory(prefix="hiv-video-")
+        image_cache.video_thumb_dir = Path(video_tmp.name)
+    screen_max = None
+    if size:   # decode for the window's size in device pixels
+        dpr = app.primaryScreen().devicePixelRatio()
+        screen_max = (int(size[0] * dpr), int(size[1] * dpr))
+    window = ViewerWindow(settings, read_only=steps is not None,
+                          screen_max=screen_max)
+    if size:
+        window.resize(*size)
+        window.show()
+    else:
+        window.showFullScreen()
+
+    if steps is not None:
+        driver = KeyDriver(window, steps)
+
+        def _finish() -> None:
+            print(window.render_log.summary())
+            window.close()
+
+        driver.finished.connect(_finish)
+        QTimer.singleShot(0, driver.start)
 
     exit_code = app.exec()
+    if video_tmp is not None:
+        video_tmp.cleanup()
 
     if _term_fd is not None and _term_state is not None:
         try:

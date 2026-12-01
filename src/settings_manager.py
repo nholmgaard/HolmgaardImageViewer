@@ -32,6 +32,7 @@ class SettingsManager:
     def __init__(self) -> None:
         self._data: dict[str, Any] = _deep_copy(DEFAULT_SETTINGS)
         self.show_private_only: bool = False  # session-only, never persisted
+        self.read_only: bool = False          # True: save() does nothing
         self.load()
 
     # ── persistence ──────────────────────────────────────────────────────────
@@ -46,6 +47,8 @@ class SettingsManager:
                 pass  # silently use defaults
 
     def save(self) -> None:
+        if self.read_only:
+            return
         try:
             with SETTINGS_PATH.open("w", encoding="utf-8") as fh:
                 json.dump(self._data, fh, indent=2, ensure_ascii=False)

@@ -58,6 +58,10 @@ class ImageIndex:
         self._filter_func: Optional[Callable[[Path], bool]] = None
         # Cached result of applying filter; None means cache is invalid
         self._display_cache: Optional[list[Path]] = None
+        # Cached display indices where each directory starts; None = invalid
+        self._dir_starts_cache: Optional[list[int]] = None
+        # Top-level directory (immediate subdir of a scan root) of each file
+        self._top_dir: dict[Path, Path] = {}
         # Private exclusion — applied at scan time, never visible in totals
         self._private_func: Optional[Callable[[Path], bool]] = None
         # When True, show ONLY images matched by _private_func instead of hiding them
@@ -157,10 +161,9 @@ class ImageIndex:
         """Scan one or more root directories and merge results into a single sorted list.
 
         Each root is scanned the same way as the legacy single-root scan: all
-        non-hidden, non-deleted immediate subdirectories are iterated, sorted by
-        name.  Subdirs from all roots are merged and globally sorted by name so
-        that year-named folders appear in chronological order regardless of which
-        root they belong to.
+        non-hidden, non-deleted immediate subdirectories are iterated.  Subdirs
+        from all roots are merged and globally sorted oldest to newest (see
+        ``_dir_date_key``) regardless of which root they belong to.
 
         For each file, category letters are derived from its ancestor directory
         names within its own root (e.g. a file inside ``"2023 W/Jan/"`` gets
@@ -173,6 +176,7 @@ class ImageIndex:
         paths: list[Path] = []
         dates: list[tuple[int, int, int]] = []
         dir_cats_list: list[set[str]] = []
+        self._top_dir = {}
 
         skip = {"_deleted"}  # internal trash folder — never include
 
@@ -186,6 +190,7 @@ class ImageIndex:
 
         for sub_dir, root in all_subdirs:
             for f in _iter_files(sub_dir):
+                self._top_dir[f] = sub_dir
                 ext = f.suffix.lower()
                 if ext in IMAGE_EXTENSIONS:
                     # Skip auto-generated video thumbnails (e.g. foo.mp4.jpg)
@@ -212,7 +217,7 @@ class ImageIndex:
         self._all = paths
         self._dates = dates
         self._path_dir_cats = dict(zip(paths, dir_cats_list))
-        self._display_cache = None
+        self._invalidate_display()
         self._build_stem_index()
 
     def _derive_dir_cats(self, path: Path, root: Path) -> set[str]:
@@ -244,6 +249,24 @@ class ImageIndex:
                 self._display_cache = [p for p in self._all if self._filter_func(p)]
         return self._display_cache
 
+    @property
+    def dir_starts(self) -> list[int]:
+        """Display indices at which each top-level directory begins."""
+        if self._dir_starts_cache is None:
+            starts: list[int] = []
+            previous = None
+            for i, path in enumerate(self.display):
+                top = self._top_dir.get(path)
+                if i == 0 or top != previous:
+                    starts.append(i)
+                previous = top
+            self._dir_starts_cache = starts
+        return self._dir_starts_cache
+
+    def _invalidate_display(self) -> None:
+        self._display_cache = None
+        self._dir_starts_cache = None
+
     def __len__(self) -> int:
         return len(self.display)
 
@@ -254,7 +277,7 @@ class ImageIndex:
 
     def set_filter(self, func: Optional[Callable[[Path], bool]]) -> None:
         self._filter_func = func
-        self._display_cache = None
+        self._invalidate_display()
 
     def clear_filter(self) -> None:
         self.set_filter(None)
@@ -296,15 +319,18 @@ class ImageIndex:
             return 0
 
     def find_by_date(self, year: int, month: int, day: int) -> int:
-        """Return index of the first image on or after the given date."""
+        """Return index of the earliest-dated image on or after the given date.
+
+        The display order is by directory, so dates are not monotonic across it;
+        among equally early images the first in display order wins.
+        """
         target = (year, month, day)
         display = self.display
-        # Build a position map from display paths to master index for date lookup
-        master_idx_map = {p: i for i, p in enumerate(self._all)}
-        for disp_idx, path in enumerate(display):
-            mi = master_idx_map.get(path, -1)
-            if mi >= 0 and self._dates[mi] >= target:
-                return disp_idx
+        date_of = dict(zip(self._all, self._dates))
+        matches = [(date_of[p], i) for i, p in enumerate(display)
+                   if p in date_of and date_of[p] >= target]
+        if matches:
+            return min(matches)[1]
         return max(0, len(display) - 1)
 
     # ── stem-duplicate detection ──────────────────────────────────────────────
@@ -380,8 +406,10 @@ class ImageIndex:
         except ValueError:
             return
         self._all[idx] = new_path
-        # Date doesn't change on rename
-        self._display_cache = None
+        # Date and directory don't change on rename
+        if old_path in self._top_dir:
+            self._top_dir[new_path] = self._top_dir.pop(old_path)
+        self._invalidate_display()
         # Keep stem index in sync
         old_key = _normalise_stem(old_path.stem, self._known_categories, self._verbatim_stems)
         new_key = _normalise_stem(new_path.stem, self._known_categories, self._verbatim_stems)
@@ -406,7 +434,8 @@ class ImageIndex:
             return
         del self._all[idx]
         del self._dates[idx]
-        self._display_cache = None
+        self._top_dir.pop(path, None)
+        self._invalidate_display()
         # Keep stem index in sync
         key = _normalise_stem(path.stem, self._known_categories, self._verbatim_stems)
         bucket = self._stem_index.get(key)
@@ -507,34 +536,40 @@ def _iter_files(directory: Path):
             yield item
 
 
-def _dir_date_key(name: str) -> tuple[int, int, int, str]:
-    """Sort key for a directory name: (year, month, day, name_lower).
+def _dir_date_key(name: str) -> tuple[int, int, int, int, str]:
+    """Sort key for a directory name: (year, is_plain_year, month, day, name).
 
     Extracts the most specific date pattern found anywhere in *name* so that
     directories like "Bakken 2006" or "USA sommer 2006" sort by year rather
-    than by their leading letter.  Directories with no recognisable date get
+    than by their leading letter.  Within a year, the directory named just by
+    the year (e.g. "2026") counts as the latest, after all the specific ones
+    ("2026 - Ulrik Birchs Alle").  Directories with no recognisable date get
     year=0 and sort before all dated directories.
     """
     _YEAR = r"(?:19|20)\d{2}"
     _MON  = r"(?:0[1-9]|1[0-2])"
     _DAY  = r"(?:0[1-9]|[12]\d|3[01])"
+    low = name.lower()
+    # Plain year
+    if re.fullmatch(_YEAR, name.strip()):
+        return int(name), 1, 0, 0, low
     # YYYY-MM-DD
     m = re.search(rf"(?<!\d)({_YEAR})-({_MON})-({_DAY})(?!\d)", name)
     if m:
-        return int(m.group(1)), int(m.group(2)), int(m.group(3)), name.lower()
+        return int(m.group(1)), 0, int(m.group(2)), int(m.group(3)), low
     # DD-MM-YYYY
     m = re.search(rf"(?<!\d)({_DAY})-({_MON})-({_YEAR})(?!\d)", name)
     if m:
-        return int(m.group(3)), int(m.group(2)), int(m.group(1)), name.lower()
+        return int(m.group(3)), 0, int(m.group(2)), int(m.group(1)), low
     # YYYY-MM
     m = re.search(rf"(?<!\d)({_YEAR})-({_MON})(?!\d)", name)
     if m:
-        return int(m.group(1)), int(m.group(2)), 0, name.lower()
+        return int(m.group(1)), 0, int(m.group(2)), 0, low
     # Bare year anywhere in name
     m = re.search(rf"(?<!\d)({_YEAR})(?!\d)", name)
     if m:
-        return int(m.group(1)), 0, 0, name.lower()
-    return 0, 0, 0, name.lower()
+        return int(m.group(1)), 0, 0, 0, low
+    return 0, 0, 0, 0, low
 
 
 def _extract_date(path: Path) -> tuple[int, int, int]:

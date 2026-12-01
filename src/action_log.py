@@ -8,6 +8,22 @@ from pathlib import Path
 LOG_PATH = Path("/tmp/HolmgaardImageViewer.log")
 
 _t0 = time.monotonic()
+_debug_enabled = False
+
+
+def set_debug(enabled: bool) -> None:
+    global _debug_enabled
+    _debug_enabled = enabled
+
+
+def debug_enabled() -> bool:
+    return _debug_enabled
+
+
+def debug(action: str, detail: str = "") -> None:
+    """Like log(), but only written when debug logging is on (``--debug``)."""
+    if _debug_enabled:
+        log(action, f"[debug]  {detail}")
 
 
 def log(action: str, detail: str = "") -> None:

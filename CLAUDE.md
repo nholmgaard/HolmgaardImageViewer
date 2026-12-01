@@ -23,10 +23,13 @@ Personal full-screen photo viewer for browsing, tagging, and culling a large lib
 - Empty cells (past the end of the image list) are fully blank — no placeholder, no label.
 
 ### Navigation
+- Images run oldest → newest; `→` and `Space` go newer.
+- Directories are sorted by the date in their name. Within a year the plain-year directory (`2026`) is the latest, after the specific ones (`2026 - Ulrik Birchs Alle`).
 - Arrow keys and Space/Backspace move one image at a time.
-- PageDown/PageUp jump ±10.
-- Holding any navigation key accelerates: the multiplier grows by 1 for every ~10 auto-repeat events, adapting automatically to the keyboard's repeat rate. Releasing the key resets immediately.
-- During acceleration, the cache preloads aggressively in the direction of travel. On reversal, a symmetric cancel window (2× look-ahead on both sides) keeps recently loaded images in cache.
+- PageUp/PageDown go to the first image of the later/earlier top-level directory (in grid view it is placed top-left).
+- In single view, holding an arrow/Space/Backspace accelerates: the multiplier grows by 1 for every ~10 auto-repeat events, adapting automatically to the keyboard's repeat rate. Releasing the key resets immediately.
+- Grid view does **not** accelerate.
+- Grid delete marks follow their image and are dropped when it scrolls off screen.
 
 ### Filename encoding
 All metadata lives in the filename — no sidecar files. The stem format is:
@@ -80,11 +83,13 @@ Examples:
 - stdout, stderr, and Qt diagnostic messages are also captured there.
 
 ### Performance design
-- Two-level cache: up to 200 full-res `QImage`s and 600 thumbnail `QImage`s (1024 px long side).
+- Two-level cache: up to 60 full-res `QImage`s and 600 thumbnail `QImage`s (800 px long side).
 - Full-res images are decoded at screen resolution using `QImageReader.setScaledSize()` (DCT subsampling for JPEG/HEIC — fast and memory-efficient).
-- Thumbnails are pre-scaled on background threads; `QPixmap` conversion happens on the main thread only when the cell is painted.
+- Thumbnails are decoded on background threads; cell-size scaling and `QPixmap` conversion happen on the main thread, only for cells whose image changed.
 - 8 background loader threads. Grid refresh is non-blocking; a 80 ms poll timer fills in cells as thumbnails arrive.
-- Stale background jobs (outside the current preload window) are cancelled via `Future.cancel()`.
+- Prefetch follows reachability, not fixed windows: `prefetch.py` lists what is on screen, then what any single key press (arrows, PageUp/Down, zoom, Home/End) would show, then a look-ahead in the direction of travel. It uses the same `navigation.py` functions as the key handlers — change movement there so both stay in step.
+- Each new plan replaces the previous one; running decodes are never cancelled.
+- Measure changes with `--keys` (scripted, read-only runs) and `--debug`; see README.
 
 ---
 
@@ -94,7 +99,11 @@ Examples:
 - `src/viewer_window.py` — main window; all keyboard handling, navigation, zoom, grid logic
 - `src/single_view.py` — single-image display widget with info overlay
 - `src/grid_view.py` — multi-image grid widget; custom paint, pre-scaled pixmaps
-- `src/image_cache.py` — two-level LRU cache with background preloading and stale-job cancellation
+- `src/image_cache.py` — two-level LRU cache; background threads work through the current plan
+- `src/navigation.py` — pure model of where each key leads and what is then visible
+- `src/prefetch.py` — ordered list of what to load next
+- `src/render_log.py` — debug timing from key press to completely drawn screen
+- `src/key_driver.py` — scripted key input for performance tests
 - `src/image_index.py` — scans year dirs, maintains sorted list, handles filtering and filename parsing
 - `src/file_manager.py` — rename, category assignment, caption editing, delete/trash, undo
 - `src/dialogs.py` — all dialogs: GoToDate, Filter, Caption, Setup, Categories, Rename, Help
@@ -125,7 +134,7 @@ Examples:
 |-----|--------|
 | `→` / `↓` / `Space` | Next image |
 | `←` / `↑` / `Backspace` | Previous image |
-| `PageDown/Up` | Jump ±10 (accelerates) |
+| `PageUp/Down` | Later / earlier directory |
 | `-` / `+` | Zoom out / in (grid size) |
 | `Tab` | Toggle 2×2 grid |
 | `R/W/H/T/…` | Toggle category |
