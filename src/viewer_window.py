@@ -179,7 +179,7 @@ class ViewerWindow(QMainWindow):
 
         last = self.settings.last_image_path
         if last and Path(last).exists():
-            self._pos = self.index.find_path(Path(last))
+            self._pos = self.index.find_nearest(Path(last))
         else:
             self._pos = 0
 
@@ -737,7 +737,7 @@ class ViewerWindow(QMainWindow):
             self._single.set_path(None)
             return
 
-        self._pos = self.index.find_path(current_path) if current_path else 0
+        self._pos = self.index.find_nearest(current_path) if current_path else 0
         self._show_current()
         action_log.log("FILTER",
                        f"cats={cats!r} pat={pat!r} "

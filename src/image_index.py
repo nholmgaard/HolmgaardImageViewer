@@ -311,6 +311,29 @@ class ImageIndex:
 
     # ── navigation helpers ────────────────────────────────────────────────────
 
+    def find_nearest(self, path: Path) -> int:
+        """Display index of *path*, or of the closest displayed image after it
+        (else before it) in full-list order when the filter hides *path*."""
+        display = self.display
+        try:
+            return display.index(path)
+        except ValueError:
+            pass
+        if not display:
+            return 0
+        try:
+            start = self._all.index(path)
+        except ValueError:
+            return 0
+        shown = {p: i for i, p in enumerate(display)}
+        for p in self._all[start + 1:]:
+            if p in shown:
+                return shown[p]
+        for p in reversed(self._all[:start]):
+            if p in shown:
+                return shown[p]
+        return 0
+
     def find_path(self, path: Path) -> int:
         """Return index of *path* in display list, or 0 if not found."""
         try:
