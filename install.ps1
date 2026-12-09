@@ -19,7 +19,6 @@ $ScriptDir    = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $InstallDir   = "$env:LOCALAPPDATA\$AppName"
 $VenvDir      = "$InstallDir\.venv"
 $PythonExe    = "$VenvDir\Scripts\python.exe"
-$PipExe       = "$VenvDir\Scripts\pip.exe"
 $PythonwExe   = "$VenvDir\Scripts\pythonw.exe"   # runs without a console window
 $StartMenuDir = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"
 $ShortcutPath = "$StartMenuDir\$AppName.lnk"
@@ -131,8 +130,10 @@ if (-not (Test-Path $VenvDir)) {
 }
 
 Step "Installing / upgrading Python dependencies"
-& $PipExe install --quiet --upgrade pip
-& $PipExe install --quiet --upgrade -r "$InstallDir\requirements.txt"
+# pip.exe cannot replace itself on Windows, so go through python -m pip.
+& $PythonExe -m pip install --quiet --upgrade pip
+& $PythonExe -m pip install --quiet --upgrade -r "$InstallDir\requirements.txt"
+if ($LASTEXITCODE -ne 0) { throw "Installing Python dependencies failed (see pip output above)." }
 
 # -- 4. generate ICO icon from SVG --------------------------------------------
 
