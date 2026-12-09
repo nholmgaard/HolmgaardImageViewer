@@ -57,21 +57,26 @@ class _LogStream:
             line, self._buf = self._buf.split("\n", 1)
             if line.strip():
                 action_log.log(self._prefix, line)
-                self._original.write(line + "\n")
+                if self._original:
+                    self._original.write(line + "\n")
         return len(text)
 
     def flush(self) -> None:
         if self._buf.strip():
             action_log.log(self._prefix, self._buf)
-            self._original.write(self._buf)
+            if self._original:
+                self._original.write(self._buf)
             self._buf = ""
-        self._original.flush()
+        if self._original:
+            self._original.flush()
 
     def fileno(self):
+        if not self._original:
+            raise OSError("no console")
         return self._original.fileno()
 
     def isatty(self):
-        return self._original.isatty()
+        return bool(self._original) and self._original.isatty()
 
 
 def _parse_args() -> argparse.Namespace:

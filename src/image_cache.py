@@ -332,6 +332,8 @@ def _ensure_video_thumb(path: Path,
             ["ffmpeg", "-y", "-i", str(path),
              "-vframes", "1", "-q:v", "2", str(thumb)],
             capture_output=True, timeout=30,
+            # Windows: no console window flashing up for each video.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if result.returncode == 0 and thumb.exists():
             return thumb

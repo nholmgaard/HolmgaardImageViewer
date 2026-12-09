@@ -20,6 +20,7 @@ $InstallDir   = "$env:LOCALAPPDATA\$AppName"
 $VenvDir      = "$InstallDir\.venv"
 $PythonExe    = "$VenvDir\Scripts\python.exe"
 $PipExe       = "$VenvDir\Scripts\pip.exe"
+$PythonwExe   = "$VenvDir\Scripts\pythonw.exe"   # runs without a console window
 $StartMenuDir = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"
 $ShortcutPath = "$StartMenuDir\$AppName.lnk"
 $SvgPath      = "$InstallDir\assets\icon.svg"
@@ -201,7 +202,7 @@ New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
 
 $shell     = New-Object -ComObject WScript.Shell
 $shortcut  = $shell.CreateShortcut($ShortcutPath)
-$shortcut.TargetPath       = $PythonExe
+$shortcut.TargetPath       = $PythonwExe
 $shortcut.Arguments        = "`"$InstallDir\main.py`""
 $shortcut.WorkingDirectory = $InstallDir
 if (Test-Path $IcoPath) { $shortcut.IconLocation = $IcoPath }
