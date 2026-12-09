@@ -83,7 +83,7 @@ def _parse_args() -> argparse.Namespace:
         epilog=(
             "Keyboard shortcuts (while running):\n"
             "  → / ← / Space / Backspace  navigate images\n"
-            "  PageUp / PageDown           later / earlier directory\n"
+            "  PageDown / PageUp           later / earlier directory\n"
             "  Tab                         toggle 2×2 grid\n"
             "  - / +                       zoom grid out / in\n"
             "  R / W / H / T / …          toggle category\n"

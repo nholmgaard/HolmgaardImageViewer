@@ -376,7 +376,7 @@ class ViewerWindow(QMainWindow):
         action_log.log("NAVIGATE", f"pos={self._pos}  {self.index[self._pos].name}")
 
     def _jump_directory(self, direction: int) -> None:
-        """PageUp / PageDown: first image of the later / earlier directory."""
+        """PageDown / PageUp: first image of the later / earlier directory."""
         n = len(self.index.display)
         if not n:
             return
@@ -993,10 +993,10 @@ class ViewerWindow(QMainWindow):
                     self._set_zoom(0)
                     return
                 if key == Qt.Key.Key_PageUp:
-                    self._jump_directory(1)
+                    self._jump_directory(-1)
                     return
                 if key == Qt.Key.Key_PageDown:
-                    self._jump_directory(-1)
+                    self._jump_directory(1)
                     return
                 if key == Qt.Key.Key_End:
                     self._jump_end(nav.end(self._view(), len(self.index)))
@@ -1022,10 +1022,10 @@ class ViewerWindow(QMainWindow):
                 self._navigate(-m, m)
                 return
             if key == Qt.Key.Key_PageUp:
-                self._jump_directory(1)
+                self._jump_directory(-1)
                 return
             if key == Qt.Key.Key_PageDown:
-                self._jump_directory(-1)
+                self._jump_directory(1)
                 return
             if key == Qt.Key.Key_Home:
                 self._jump_end(nav.home(self._view(), len(self.index)))

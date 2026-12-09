@@ -475,7 +475,7 @@ class HelpDialog(QDialog):
 NAVIGATION
   →  ↓  Space       Next (newer) image; accelerates when held
   ←  ↑  Backspace   Previous (older) image
-  PageUp / PageDown  First image of the later / earlier directory
+  PageDown / PageUp  First image of the later / earlier directory
   Home / End        First / last image
 
 ZOOM
@@ -511,7 +511,7 @@ GRID VIEW  (2×2 / 3×3 / 4×4 / 5×5)
   Delete            Delete all marked (to trash)
   Shift+Delete      Delete all marked permanently
   Enter             Open selected image in single view
-  PageUp / PageDown  Later / earlier directory
+  PageDown / PageUp  Later / earlier directory
   Tab / Escape      Return to single view
   Click             Select cell
   Double-click      Open selected image in single view

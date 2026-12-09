@@ -26,7 +26,7 @@ Personal full-screen photo viewer for browsing, tagging, and culling a large lib
 - Images run oldest → newest; `→` and `Space` go newer.
 - Directories are sorted by the date in their name. Within a year the plain-year directory (`2026`) is the latest, after the specific ones (`2026 - Ulrik Birchs Alle`).
 - Arrow keys and Space/Backspace move one image at a time.
-- PageUp/PageDown go to the first image of the later/earlier top-level directory (in grid view it is placed top-left).
+- PageDown/PageUp go to the first image of the later/earlier top-level directory (in grid view it is placed top-left).
 - In single view, holding an arrow/Space/Backspace accelerates: the multiplier grows by 1 for every ~10 auto-repeat events, adapting automatically to the keyboard's repeat rate. Releasing the key resets immediately.
 - Grid view does **not** accelerate.
 - Grid delete marks follow their image and are dropped when it scrolls off screen.
@@ -141,7 +141,7 @@ Examples:
 |-----|--------|
 | `→` / `↓` / `Space` | Next image |
 | `←` / `↑` / `Backspace` | Previous image |
-| `PageUp/Down` | Later / earlier directory |
+| `PageDown/Up` | Later / earlier directory |
 | `-` / `+` | Zoom out / in (grid size) |
 | `Tab` | Toggle 2×2 grid |
 | `R/W/H/T/…` | Toggle category |

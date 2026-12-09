@@ -34,7 +34,7 @@ Examples:
 |-----|--------|
 | `→` / `Space` | Next image |
 | `←` / `Backspace` | Previous image |
-| `Page Up / Down` | First image of the later / earlier directory |
+| `Page Down / Up` | First image of the later / earlier directory |
 | `Home / End` | First / last image |
 | `R` `W` `H` `T` … | Assign/toggle category (defined in settings) |
 | `Shift` + cat key | Assign category and enter caption |
@@ -62,7 +62,7 @@ Examples:
 | `Delete` | Delete all marked (to trash) |
 | `Shift+Delete` | Delete all marked permanently |
 | `Enter` | Open selected image in single view |
-| `Page Up / Down` | First image of the later / earlier directory |
+| `Page Down / Up` | First image of the later / earlier directory |
 | `Tab` / `Escape` | Back to single view |
 
 ## Order
