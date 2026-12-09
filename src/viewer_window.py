@@ -198,6 +198,7 @@ class ViewerWindow(QMainWindow):
     def _show_current(self) -> None:
         if not self.index.display:
             self._single.set_placeholder("No images.")
+            self._grid.set_page([], 0)      # do not leave deleted cells up
             self._single.set_path(None)
             self._single.set_duplicate("")
             return
@@ -554,8 +555,10 @@ class ViewerWindow(QMainWindow):
         action_log.log("DELETE", f"{'permanent' if permanent else 'trash'}  {path.name}")
 
     def _delete_grid_marked(self, permanent: bool = False) -> None:
+        """Delete the marked cells, or the selected one when nothing is marked."""
         paths = self._grid.marked_paths
         if not paths:
+            self._delete_current(permanent=permanent)
             return
 
         # Identify the surviving (unmarked) paths before deletion so we can

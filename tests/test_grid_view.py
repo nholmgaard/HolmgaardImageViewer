@@ -11,7 +11,8 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QColor, QImage, QKeyEvent
 from PySide6.QtWidgets import QApplication
 from PIL import Image
 
@@ -63,6 +64,13 @@ class FilteredAssignTests(unittest.TestCase):
         self.w._show_current()
         self.w._assign_category("R")
         self.assertEqual(self._day(), "05")
+
+    def test_delete_without_marks_removes_the_selected_image(self):
+        self.w._grid_arrow(1, 0)
+        app.sendEvent(self.w, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Delete,
+                                        Qt.KeyboardModifier.NoModifier))
+        self.assertEqual(len(self.w.index), 5)
+        self.assertEqual(self._day(), "03")
 
     def test_image_that_stays_visible_still_advances(self):
         self.w._clear_filter()

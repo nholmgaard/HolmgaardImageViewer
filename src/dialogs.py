@@ -508,8 +508,8 @@ GRID VIEW  (2×2 / 3×3 / 4×4 / 5×5)
   Arrow keys        Move selection (scrolls at edges)
   Space             Toggle mark for deletion
   K                 Keep selected — mark all others for deletion
-  Delete            Delete all marked (to trash)
-  Shift+Delete      Delete all marked permanently
+  Delete            Trash marked, or the selected one
+  Shift+Delete      Same, but permanently
   Enter             Open selected image in single view
   PageDown / PageUp  Later / earlier directory
   Tab / Escape      Return to single view

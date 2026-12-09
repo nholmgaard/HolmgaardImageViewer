@@ -68,7 +68,7 @@ Examples:
 
 ### Deletion
 - `Delete` moves to `_deleted/` subfolder (trash). `Shift+Delete` removes permanently.
-- In grid view, mark cells with `Space`, then delete all marked at once. `K` marks all except the selected cell.
+- In grid view, mark cells with `Space`, then delete all marked at once; with nothing marked, `Delete` removes the selected cell. `K` marks all except the selected cell.
 
 ### Filtering
 - Filter by category (any image containing that category letter) or by filename substring.

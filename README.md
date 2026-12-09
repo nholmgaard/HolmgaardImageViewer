@@ -59,8 +59,8 @@ Examples:
 | Arrow keys | Move selection |
 | `Space` | Toggle mark for deletion |
 | `K` | Keep selected — mark all others |
-| `Delete` | Delete all marked (to trash) |
-| `Shift+Delete` | Delete all marked permanently |
+| `Delete` | Trash all marked, or the selected image if none are marked |
+| `Shift+Delete` | Same, but permanently |
 | `Enter` | Open selected image in single view |
 | `Page Down / Up` | First image of the later / earlier directory |
 | `Tab` / `Escape` | Back to single view |
