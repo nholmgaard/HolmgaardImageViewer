@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import sys
+import tempfile
 import time
 from pathlib import Path
 
-LOG_PATH = Path("/tmp/HolmgaardImageViewer.log")
+# %TEMP% on Windows; elsewhere a fixed /tmp so the log is always easy to find.
+_LOG_DIR = Path(tempfile.gettempdir() if sys.platform == "win32" else "/tmp")
+LOG_PATH = _LOG_DIR / "HolmgaardImageViewer.log"
 
 _t0 = time.monotonic()
 _debug_enabled = False

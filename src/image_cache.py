@@ -37,6 +37,13 @@ from . import action_log
 from .image_index import VIDEO_EXTENSIONS
 from .prefetch import FULL, THUMB
 
+# Lets Pillow (the fallback loader) open HEIC/HEIF where Qt has no plugin.
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except ImportError:
+    pass
+
 # Grid thumbnails: largest dimension in pixels.
 # Must stay below camera_width/4 to ensure Qt uses DCT 1/4 subsampling for
 # JPEG (not the slower DCT 1/2).  Common cameras: 3264 px (threshold 816),

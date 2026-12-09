@@ -4,9 +4,13 @@
 import argparse
 import sys
 import tempfile
-import termios
 import traceback
 from pathlib import Path
+
+try:
+    import termios
+except ImportError:  # Windows
+    termios = None
 
 # Allow running directly from the project root
 sys.path.insert(0, str(Path(__file__).parent))

@@ -85,7 +85,7 @@ Examples:
 - Grid view with marks: copies a `;`-separated list of full file paths.
 
 ### Logging
-- Every user action is appended to `/tmp/HolmgaardImageViewer.log` with wall-clock time and session-relative elapsed time.
+- Every user action is appended to `/tmp/HolmgaardImageViewer.log` (`%TEMP%` on Windows) with wall-clock time and session-relative elapsed time.
 - stdout, stderr, and Qt diagnostic messages are also captured there.
 
 ### Performance design

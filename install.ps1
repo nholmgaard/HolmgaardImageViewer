@@ -1,4 +1,4 @@
-# install.ps1 — Install or upgrade HolmgaardImageViewer on Windows.
+# install.ps1 - Install or upgrade HolmgaardImageViewer on Windows.
 #
 # Run once to install; run again at any time to upgrade to the current
 # source tree.  Settings (settings.json) are never overwritten.
@@ -28,7 +28,7 @@ $IcoPath      = "$InstallDir\assets\icon.ico"
 function Step { param([string]$Msg) Write-Host "==> $Msg" -ForegroundColor Cyan }
 function Info { param([string]$Msg) Write-Host "    $Msg" }
 
-# ── 1. sync source files ──────────────────────────────────────────────────────
+# -- 1. sync source files ------------------------------------------------------
 
 Step "Syncing source to $InstallDir"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
@@ -39,7 +39,7 @@ robocopy $ScriptDir $InstallDir /E /PURGE `
     /NP /NFL /NDL | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit code $LASTEXITCODE)" }
 
-# ── 2. Python 3.10+ ───────────────────────────────────────────────────────────
+# -- 2. Python 3.10+ -----------------------------------------------------------
 
 Step "Checking for Python 3.10+"
 
@@ -58,7 +58,7 @@ $python = Find-Python
 if (-not $python) {
     # Try winget first (available on Windows 10 1709+ and Windows 11)
     if (Get-Command winget -ErrorAction SilentlyContinue) {
-        Step "Python not found — installing via winget"
+        Step "Python not found - installing via winget"
         try {
             winget install Python.Python.3.13 `
                 --silent `
@@ -101,20 +101,39 @@ if (-not $python) {
 
 Info "Using: $(& $python --version)"
 
-# ── 3. virtual environment ────────────────────────────────────────────────────
+# -- ffmpeg (video thumbnails) -------------------------------------------------
+
+Step "Checking for ffmpeg"
+
+if (Get-Command ffmpeg -ErrorAction SilentlyContinue) {
+    Info "ffmpeg already installed."
+} elseif (Get-Command winget -ErrorAction SilentlyContinue) {
+    Step "Installing ffmpeg via winget"
+    winget install Gyan.FFmpeg `
+        --silent `
+        --accept-source-agreements `
+        --accept-package-agreements
+    if ($LASTEXITCODE -ne 0) {
+        Info "Warning: ffmpeg install failed. Videos will have no thumbnails."
+    }
+} else {
+    Info "Warning: winget not found. Install ffmpeg manually to get video thumbnails."
+}
+
+# -- 3. virtual environment ----------------------------------------------------
 
 if (-not (Test-Path $VenvDir)) {
     Step "Creating virtual environment"
     & $python -m venv $VenvDir
 } else {
-    Step "Virtual environment already exists — upgrading packages"
+    Step "Virtual environment already exists - upgrading packages"
 }
 
 Step "Installing / upgrading Python dependencies"
 & $PipExe install --quiet --upgrade pip
 & $PipExe install --quiet --upgrade -r "$InstallDir\requirements.txt"
 
-# ── 4. generate ICO icon from SVG ────────────────────────────────────────────
+# -- 4. generate ICO icon from SVG --------------------------------------------
 
 Step "Generating icon.ico from icon.svg"
 
@@ -175,7 +194,7 @@ try {
     Remove-Item $makeIco -ErrorAction SilentlyContinue
 }
 
-# ── 5. Start Menu shortcut ────────────────────────────────────────────────────
+# -- 5. Start Menu shortcut ----------------------------------------------------
 
 Step "Creating Start Menu shortcut"
 New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
@@ -192,7 +211,7 @@ $shortcut.Save()
 Info "Shortcut created: $ShortcutPath"
 Info "To pin to the taskbar: right-click the Start Menu entry -> 'Pin to taskbar'."
 
-# ── 6. completion ─────────────────────────────────────────────────────────────
+# -- 6. completion -------------------------------------------------------------
 
 Write-Host ""
 Write-Host "Installation complete." -ForegroundColor Green
