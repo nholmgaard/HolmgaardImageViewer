@@ -289,6 +289,8 @@ class GridView(QWidget):
         if slot == self._selected:
             pen = QPen(_SEL_COLOR, _BORDER)
             painter.setPen(pen)
+            # The video play button leaves a white brush behind.
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(img_rect.adjusted(
                 _BORDER // 2, _BORDER // 2, -_BORDER // 2, -_BORDER // 2
             ))

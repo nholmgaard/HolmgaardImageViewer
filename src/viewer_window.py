@@ -458,6 +458,18 @@ class ViewerWindow(QMainWindow):
 
     # ── category / caption ───────────────────────────────────────────────────
 
+    def _show_after_edit(self, path: Path) -> None:
+        """Redraw after a category or caption change; the grid moves to the next image.
+
+        If the change made the filter hide *path*, the following image takes its
+        place and is selected, so there is no further step to take.
+        """
+        self._pos = self.index.find_nearest(path)
+        visible = bool(self.index.display) and self.index[self._pos] == path
+        self._show_current()
+        if self._stack.currentIndex() == _GRID and visible:
+            self._grid_arrow(1, 0)
+
     def _assign_category(self, cat: str, prompt_caption: bool = False) -> None:
         if not self.index.display:
             return
@@ -489,9 +501,7 @@ class ViewerWindow(QMainWindow):
             self.index.delete(old_mistake)
             action_log.log("FIX_THUMBNAIL", f"{old_mistake.name} → companion of {new_path.name}")
 
-        self._show_current()
-        if self._stack.currentIndex() == _GRID:
-            self._grid_arrow(1, 0)
+        self._show_after_edit(new_path)
 
     def _edit_caption(self) -> None:
         if not self.index.display:
@@ -516,9 +526,7 @@ class ViewerWindow(QMainWindow):
             self.cache.invalidate(old_mistake)
             self.index.delete(old_mistake)
             action_log.log("FIX_THUMBNAIL", f"{old_mistake.name} → companion of {new_path.name}")
-        self._show_current()
-        if self._stack.currentIndex() == _GRID:
-            self._grid_arrow(1, 0)
+        self._show_after_edit(new_path)
 
     # ── deletion ─────────────────────────────────────────────────────────────
 
