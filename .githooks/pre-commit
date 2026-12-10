@@ -1,0 +1,19 @@
+#!/bin/sh
+# Writes the commit height of the commit being made to src/version.py.
+# Enable once per clone:  git config core.hooksPath .githooks
+set -e
+cd "$(git rev-parse --show-toplevel)"
+
+revs=HEAD
+# A merge commit also counts the commits of the branch being merged in.
+if merge_head=$(git rev-parse -q --verify MERGE_HEAD); then
+    revs="HEAD $merge_head"
+fi
+height=$(($(git rev-list --count $revs) + 1))
+# --amend replaces HEAD instead of adding to it.
+case "$(ps -o args= -p $PPID 2>/dev/null || true)" in
+    *--amend*) height=$((height - 1)) ;;
+esac
+
+printf '"""Commit height, written by .githooks/pre-commit. Do not edit."""\n\nVERSION = %s\n' "$height" > src/version.py
+git add src/version.py

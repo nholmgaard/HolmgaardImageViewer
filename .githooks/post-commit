@@ -1,0 +1,3 @@
+#!/bin/sh
+# After "git commit <paths>" the index still holds the old version file; refresh it.
+git reset -q HEAD -- src/version.py

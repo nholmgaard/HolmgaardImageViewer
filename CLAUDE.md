@@ -8,6 +8,13 @@ When invoked with no arguments in this directory, greet the user briefly, summar
 
 Always `git commit` the changes when a feature or fix is complete. Do not wait for the user to ask.
 
+### Version
+The version is the git commit height, stored in `src/version.py` so it is known without git. `.githooks/pre-commit` updates and stages that file on every commit; it is shown in the help dialog and in the session-start line of the log.
+
+- Before committing, check that `git config core.hooksPath` prints `.githooks`; if not, set it with `git config core.hooksPath .githooks`.
+- Never skip the hook (`--no-verify`) and never edit `src/version.py` by hand.
+- Rebase and cherry-pick do not run the hook, so check the number afterwards.
+
 ---
 
 ## Design specifications

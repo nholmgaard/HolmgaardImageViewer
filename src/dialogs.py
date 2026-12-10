@@ -7,6 +7,7 @@ from typing import Optional
 
 from PySide6.QtCore import QDate, Qt
 from .image_index import CAPTION_FILTER_KEY, DUPLICATE_FILTER_KEY, VIDEO_FILTER_KEY
+from .version import VERSION
 
 from PySide6.QtWidgets import (
     QDateEdit,
@@ -534,7 +535,7 @@ EXIT
         self.setMinimumWidth(520)
         self.setMinimumHeight(560)
 
-        label = QLabel(self._HELP)
+        label = QLabel(f"HolmgaardImageViewer  version {VERSION}\n\n{self._HELP}")
         label.setFont(__import__("PySide6.QtGui", fromlist=["QFont"]).QFont("monospace", 11))
         label.setStyleSheet("color:#e0e0e0; padding:8px;")
         label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)

@@ -99,6 +99,12 @@ pip install -r requirements.txt
 python main.py
 ```
 
+When developing, enable the hook that keeps the version number (commit height, in `src/version.py`) up to date, once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 On first launch you will be prompted to select your image root directory
 (the folder that contains the year subdirectories).
 

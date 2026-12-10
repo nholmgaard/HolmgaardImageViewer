@@ -7,6 +7,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from .version import VERSION
+
 # %TEMP% on Windows; elsewhere a fixed /tmp so the log is always easy to find.
 _LOG_DIR = Path(tempfile.gettempdir() if sys.platform == "win32" else "/tmp")
 LOG_PATH = _LOG_DIR / "HolmgaardImageViewer.log"
@@ -49,6 +51,6 @@ def log_session_start() -> None:
     sep  = "─" * 72
     try:
         with LOG_PATH.open("a", encoding="utf-8") as fh:
-            fh.write(f"\n{sep}\nSESSION START  {wall}\n{sep}\n")
+            fh.write(f"\n{sep}\nSESSION START  {wall}  version {VERSION}\n{sep}\n")
     except OSError:
         pass
