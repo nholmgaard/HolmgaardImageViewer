@@ -159,7 +159,7 @@ Examples:
 | `Delete` | Trash; `Shift+Delete` permanent delete |
 | `Ctrl+C` | Copy image / marked filenames to clipboard |
 | `Ctrl+Shift+C` | Copy all filtered images to subdirectory |
-| `F` | Filter by category or pattern |
+| `F` / `Ctrl+F` / `F3` | Filter by category or pattern (the dialog has an Edit categories button) |
 | `Ctrl+G` | Go to date |
 | `Ctrl+Z` | Undo last rename |
 | `Ctrl+←` / `Ctrl+→` | Rotate JPEG counter-clockwise / clockwise (lossless, saved at once) |

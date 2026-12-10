@@ -719,20 +719,22 @@ class ViewerWindow(QMainWindow):
             self.index.set_filter(lambda p: all(f(p) for f in predicates))
 
     def _show_filter_dialog(self) -> None:
-        dlg = FilterDialog(
-            self.settings.categories,
-            self.settings.filter_categories,
-            self.settings.filter_pattern,
-            self.settings.filter_exclude_pattern,
-            self.settings.filter_exclude_categories,
-            self,
-        )
-        if not dlg.exec():
-            return
-        cats         = dlg.selected_categories
-        pat          = dlg.pattern
-        exclude_pat  = dlg.exclude_pattern
-        exclude_cats = dlg.excluded_categories
+        cats         = self.settings.filter_categories
+        pat          = self.settings.filter_pattern
+        exclude_pat  = self.settings.filter_exclude_pattern
+        exclude_cats = self.settings.filter_exclude_categories
+        while True:
+            dlg = FilterDialog(self.settings.categories, cats, pat,
+                               exclude_pat, exclude_cats, self)
+            if not dlg.exec():
+                return
+            cats         = dlg.selected_categories
+            pat          = dlg.pattern
+            exclude_pat  = dlg.exclude_pattern
+            exclude_cats = dlg.excluded_categories
+            if not dlg.edit_categories_requested:
+                break
+            self._edit_categories()   # then reopen with the same choices
 
         self.settings.filter_categories       = cats
         self.settings.filter_pattern          = pat
@@ -980,6 +982,11 @@ class ViewerWindow(QMainWindow):
         # Rename — works in both single and grid views
         if key == Qt.Key.Key_F2 and no_mod:
             self._rename_file()
+            return
+
+        # Filter — F also works, see below
+        if (key == Qt.Key.Key_F3 and no_mod) or (key == Qt.Key.Key_F and ctrl):
+            self._show_filter_dialog()
             return
 
         # Zoom — works on regular and numpad +/- (numpad adds KeypadModifier)

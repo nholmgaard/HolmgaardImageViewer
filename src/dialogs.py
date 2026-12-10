@@ -211,6 +211,12 @@ class FilterDialog(QDialog):
         clear_btn = QPushButton("Clear filter")
         clear_btn.clicked.connect(self._clear)
 
+        # Closes the dialog; the window edits the categories and opens it again.
+        self.edit_categories_requested = False
+        edit_btn = QPushButton("Edit categories…")
+        edit_btn.setAutoDefault(False)      # Enter must still mean OK
+        edit_btn.clicked.connect(self._request_edit_categories)
+
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -222,6 +228,7 @@ class FilterDialog(QDialog):
         layout.addLayout(inc_cat_row)
         layout.addWidget(QLabel("Exclude category:"))
         layout.addLayout(exc_cat_row)
+        layout.addWidget(edit_btn)
         layout.addWidget(QLabel("Include pattern:"))
         layout.addWidget(self._pattern_edit)
         layout.addWidget(QLabel("Exclude pattern:"))
@@ -234,6 +241,10 @@ class FilterDialog(QDialog):
     def _set_btns(self, btns: list[QPushButton], checked: bool) -> None:
         for btn in btns:
             btn.setChecked(checked)
+
+    def _request_edit_categories(self) -> None:
+        self.edit_categories_requested = True
+        self.accept()
 
     def _clear(self) -> None:
         self._set_btns(self._inc_btns, False)
@@ -536,7 +547,7 @@ EDITING
   Ctrl+←  Ctrl+→   Rotate JPEG 90° counter-clockwise / clockwise, saved at once
                     (lossless: only the EXIF orientation changes)
   Ctrl+G            Go to date…
-  F                 Filter by category / filename pattern / exclude pattern
+  F  Ctrl+F  F3     Filter by category / filename pattern / exclude pattern
   I                 Toggle info overlay
   X                 EXIF overlay: GPS map + camera metadata
 

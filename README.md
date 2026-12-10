@@ -45,7 +45,7 @@ Examples:
 | `Ctrl+Z` | Undo last rename |
 | `Ctrl+←` / `Ctrl+→` | Rotate JPEG counter-clockwise / clockwise, saved at once (also in grid view) |
 | `Ctrl+G` | Go to date… |
-| `F` | Filter dialog |
+| `F` / `Ctrl+F` / `F3` | Filter dialog |
 | `I` | Toggle info overlay |
 | `Escape` | Clear active filter |
 | `Ctrl+O` | Change image root directory |

@@ -101,7 +101,7 @@ def _parse_args() -> argparse.Namespace:
             "  Delete / Shift+Delete       trash / permanently delete\n"
             "  Ctrl+C                      copy image / marked paths to clipboard\n"
             "  Ctrl+Shift+C                copy all filtered images to subdirectory\n"
-            "  F                           filter by category or pattern\n"
+            "  F / Ctrl+F / F3             filter by category or pattern\n"
             "  Ctrl+G                      go to date\n"
             "  Ctrl+Z                      undo last rename\n"
             "  Ctrl+Left / Ctrl+Right      rotate JPEG counter-clockwise / clockwise\n"
