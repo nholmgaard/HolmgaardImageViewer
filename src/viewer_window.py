@@ -423,10 +423,6 @@ class ViewerWindow(QMainWindow):
             self._enter_grid()
             action_log.log("ZOOM", f"{cols}x{rows} grid")
 
-    def _tab_toggle(self) -> None:
-        """Tab: toggle between single view and 2×2 grid."""
-        self._set_zoom(0 if self._zoom_level else 1)
-
     # ── view switching ────────────────────────────────────────────────────────
 
     def _enter_grid(self) -> None:
@@ -975,7 +971,7 @@ class ViewerWindow(QMainWindow):
                                     Qt.KeyboardModifier.ShiftModifier)
 
         # Help — ? is Shift+/ on most keyboards; handle regardless of modifier
-        if key in (Qt.Key.Key_Question, Qt.Key.Key_Slash, Qt.Key.Key_F1) and not ctrl:
+        if key in (Qt.Key.Key_Question, Qt.Key.Key_F1) and not ctrl:
             HelpDialog(self).exec()
             return
 
@@ -990,7 +986,7 @@ class ViewerWindow(QMainWindow):
             return
 
         # Zoom — works on regular and numpad +/- (numpad adds KeypadModifier)
-        if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal) and no_mod:
+        if key == Qt.Key.Key_Plus and no_mod:
             self._zoom(-1)
             return
         if key == Qt.Key.Key_Minus and no_mod:
@@ -1036,7 +1032,7 @@ class ViewerWindow(QMainWindow):
             if shift and key == Qt.Key.Key_Delete:
                 self._delete_grid_marked(permanent=True)
                 return
-            if key in (Qt.Key.Key_Tab, Qt.Key.Key_Escape):
+            if key == Qt.Key.Key_Escape:
                 self._set_zoom(0)
                 return
 
@@ -1061,9 +1057,6 @@ class ViewerWindow(QMainWindow):
                 return
             if key == Qt.Key.Key_End:
                 self._jump_end(nav.end(self._view(), len(self.index)))
-                return
-            if key == Qt.Key.Key_Tab:
-                self._tab_toggle()
                 return
             if key == Qt.Key.Key_Escape:
                 if self.index.is_filtered:

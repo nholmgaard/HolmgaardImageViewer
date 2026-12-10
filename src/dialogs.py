@@ -398,8 +398,29 @@ class CategoriesDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Key → Category name  (single uppercase letter):"))
         layout.addLayout(self._form_layout)
+        self._warning = QLabel()
+        self._warning.setStyleSheet("color:#e0a040;")
+        self._warning.setWordWrap(True)
+        layout.addWidget(self._warning)
         layout.addWidget(add_btn)
         layout.addWidget(buttons)
+        self._update_warning()
+
+    def _letter_problems(self, keys: list[str]) -> tuple[list[str], list[str]]:
+        """(errors, reserved-letter warnings) for the letters in *keys*."""
+        errors = [f"{k}: only the letters A–Z can be used"
+                  for k in sorted(set(keys)) if not "A" <= k <= "Z"]
+        errors += [f"{k}: used by more than one category"
+                   for k in sorted(set(keys)) if keys.count(k) > 1]
+        reserved = [f"{k} is already used for: {RESERVED_LETTERS[k]}"
+                    for k in keys if k in RESERVED_LETTERS]
+        return errors, reserved
+
+    def _update_warning(self) -> None:
+        keys = [k.text().strip().upper() for k, _ in self._rows if k.text().strip()]
+        errors, reserved = self._letter_problems(keys)
+        self._warning.setText("\n".join(errors + reserved))
+        self._warning.setVisible(bool(errors or reserved))
 
     def _add_row(self, key: str = "", name: str = "") -> None:
         row_widget = QWidget()
@@ -424,10 +445,13 @@ class CategoriesDialog(QDialog):
         self._form_layout.addWidget(row_widget)
         entry = (key_edit, name_edit)
         self._rows.append(entry)
+        # Not during __init__, where the warning label does not exist yet.
+        key_edit.textChanged.connect(lambda _: self._update_warning())
 
         def _remove() -> None:
             self._rows.remove(entry)
             row_widget.setParent(None)  # type: ignore[call-overload]
+            self._update_warning()
 
         del_btn.clicked.connect(_remove)
 
@@ -438,15 +462,10 @@ class CategoriesDialog(QDialog):
         """Accept, unless a letter is unusable or already taken."""
         keys = [k.text().strip().upper() for k, n in self._rows
                 if k.text().strip() and n.text().strip()]
-        invalid = sorted({k for k in keys if not "A" <= k <= "Z"})
-        repeated = sorted({k for k in keys if keys.count(k) > 1})
-        if invalid or repeated:
-            lines = [f"{k}: only the letters A–Z can be used" for k in invalid]
-            lines += [f"{k}: used by more than one category" for k in repeated]
-            QMessageBox.warning(self, "Category letters", "\n".join(lines))
+        errors, reserved = self._letter_problems(keys)
+        if errors:
+            QMessageBox.warning(self, "Category letters", "\n".join(errors))
             return
-        reserved = [f"{k} is already used for: {RESERVED_LETTERS[k]}"
-                    for k in keys if k in RESERVED_LETTERS]
         if reserved:
             answer = QMessageBox.warning(
                 self, "Letter already in use",
@@ -528,7 +547,6 @@ NAVIGATION
 ZOOM
   -                 Zoom out  (single → 2×2 → 3×3 → 4×4 → 5×5)
   +                 Zoom in
-  Tab               Toggle 2×2 grid / single view
 
 CATEGORIES  (keys defined in settings)
   R  W  H  T  …    Toggle category on/off (multiple allowed)
@@ -558,7 +576,7 @@ GRID VIEW  (2×2 / 3×3 / 4×4 / 5×5)
   Shift+Delete      Same, but permanently
   Enter             Open selected image in single view
   PageDown / PageUp  Later / earlier directory
-  Tab / Escape      Return to single view
+  Escape            Return to single view
   Click             Select cell
   Double-click      Open selected image in single view
   Mouse wheel       Scroll one row

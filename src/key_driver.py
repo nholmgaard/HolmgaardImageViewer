@@ -3,7 +3,7 @@
 Script: whitespace-separated steps, e.g.  ``- - - idle Down*20 idle hold:Right*90``
 
   KEY            one press (Right Left Up Down Space Backspace PageUp PageDown
-                 Home End Return Tab + -)
+                 Home End Return + -)
   KEY*N          N separate presses, 200 ms apart
   hold:KEY*N     key held down: one press and N-1 auto-repeats, 33 ms apart
   …@MS           use MS milliseconds between presses, e.g. Down*10@50
@@ -33,7 +33,7 @@ NAVIGATION_KEYS: dict[str, Qt.Key] = {
     "Space": Qt.Key.Key_Space, "Backspace": Qt.Key.Key_Backspace,
     "PageUp": Qt.Key.Key_PageUp, "PageDown": Qt.Key.Key_PageDown,
     "Home": Qt.Key.Key_Home, "End": Qt.Key.Key_End,
-    "Return": Qt.Key.Key_Return, "Tab": Qt.Key.Key_Tab,
+    "Return": Qt.Key.Key_Return, 
     "+": Qt.Key.Key_Plus, "-": Qt.Key.Key_Minus,
 }
 

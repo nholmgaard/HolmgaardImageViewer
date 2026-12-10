@@ -24,7 +24,7 @@ Personal full-screen photo viewer for browsing, tagging, and culling a large lib
 
 ### Views
 - **Single view** — one image fills the screen with an optional info overlay (filename, categories, caption, position).
-- **Grid view** — 2×2, 3×3, 4×4, or 5×5 thumbnails for quick comparison and bulk culling. Switch with `Tab` (toggle 2×2) or `-`/`+` (zoom in/out through sizes).
+- **Grid view** — 2×2, 3×3, 4×4, or 5×5 thumbnails for quick comparison and bulk culling. Zoom out/in through the sizes with `-`/`+`.
 - Grid scrolls **vertically only**. Right-arrow at the right edge wraps to the first column of the next row; left-arrow at the left edge wraps to the last column of the previous row.
 - After assigning a category or caption in grid view, the selection automatically advances to the next cell.
 - Empty cells (past the end of the image list) are fully blank — no placeholder, no label.
@@ -151,7 +151,6 @@ Examples:
 | `←` / `↑` / `Backspace` | Previous image |
 | `PageDown/Up` | Later / earlier directory |
 | `-` / `+` | Zoom out / in (grid size) |
-| `Tab` | Toggle 2×2 grid |
 | `R/W/H/T/…` | Toggle category |
 | `Shift+cat` | Toggle category + edit caption |
 | `C` | Edit caption |

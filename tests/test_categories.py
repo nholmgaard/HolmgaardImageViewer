@@ -36,6 +36,18 @@ class DialogTests(unittest.TestCase):
             dialog._check_and_accept()
         return bool(dialog.result()), warn.called
 
+    def test_warns_as_soon_as_the_letter_is_typed(self):
+        dialog = CategoriesDialog({"R": "One"})
+        self.assertEqual(dialog._warning.text(), "")
+        dialog._add_row()
+        key = dialog._rows[-1][0]
+        key.setText("f")
+        self.assertIn("filter", dialog._warning.text())
+        key.setText("r")
+        self.assertIn("more than one", dialog._warning.text())
+        key.setText("K")
+        self.assertEqual(dialog._warning.text(), "")
+
     def test_free_letter_is_accepted_without_warning(self):
         self.assertEqual(self._ok({"K": "Kalender"}), (True, False))
 

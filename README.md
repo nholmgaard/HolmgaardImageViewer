@@ -41,7 +41,6 @@ Examples:
 | `C` | Edit caption (category must be set) |
 | `Delete` | Move current image to trash |
 | `Shift+Delete` | Permanently delete |
-| `Tab` | Enter grid view |
 | `Ctrl+Z` | Undo last rename |
 | `Ctrl+←` / `Ctrl+→` | Rotate JPEG counter-clockwise / clockwise, saved at once (also in grid view) |
 | `Ctrl+G` | Go to date… |
@@ -62,7 +61,7 @@ Examples:
 | `Shift+Delete` | Same, but permanently |
 | `Enter` | Open selected image in single view |
 | `Page Down / Up` | First image of the later / earlier directory |
-| `Tab` / `Escape` | Back to single view |
+| `Escape` | Back to single view |
 
 ## Order
 

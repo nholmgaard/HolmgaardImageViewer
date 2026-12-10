@@ -93,7 +93,6 @@ def _parse_args() -> argparse.Namespace:
             "Keyboard shortcuts (while running):\n"
             "  → / ← / Space / Backspace  navigate images\n"
             "  PageDown / PageUp           later / earlier directory\n"
-            "  Tab                         toggle 2×2 grid\n"
             "  - / +                       zoom grid out / in\n"
             "  R / W / H / T / …          toggle category\n"
             "  C                           edit caption\n"
