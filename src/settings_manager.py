@@ -21,6 +21,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "show_overlay": True,
     "grid_zoom": 0,
     "grid_offset": 0,
+    "pending_deletes": [],
     "filter_categories": [],
     "filter_pattern": None,
     "filter_exclude_pattern": None,
@@ -112,6 +113,15 @@ class SettingsManager:
     @grid_offset.setter
     def grid_offset(self, value: int) -> None:
         self._data["grid_offset"] = value
+
+    @property
+    def pending_deletes(self) -> list[str]:
+        """Deleted in the viewer but not yet from disk."""
+        return list(self._data.get("pending_deletes", []))
+
+    @pending_deletes.setter
+    def pending_deletes(self, value: list[str]) -> None:
+        self._data["pending_deletes"] = value
 
     @property
     def show_overlay(self) -> bool:

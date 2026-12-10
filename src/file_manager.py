@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -16,15 +18,41 @@ _THUMB_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 TIMESTAMP_RE = re.compile(r"^\d{8}-\d{4,6}")
 
 
+@dataclass
+class Step:
+    """One user action that Ctrl+Z can take back."""
+
+    kind: str                   # "rename", "delete" or "rotate"
+    items: list                 # rename: (old, new) pairs; delete, rotate: paths
+    clockwise: bool = False     # rotate
+    view: tuple = ()            # delete: what was selected, to return there
+
+
+def _one_step(method):
+    """Collect all renames made by *method* into a single undo step."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        self._renames = []
+        try:
+            return method(self, *args, **kwargs)
+        finally:    # also after an error: what was renamed can still be undone
+            if self._renames:
+                self._push(Step("rename", self._renames))
+            self._renames = []
+    return wrapper
+
+
 class FileManager:
     """Wraps all filesystem mutations so the rest of the app stays pure."""
 
-    UNDO_LIMIT = 30
+    UNDO_LIMIT = 1000
 
     def __init__(self, categories: dict[str, str]) -> None:
         self._categories = categories
-        # Stack of (old_path, new_path) for undo
-        self._undo_stack: list[tuple[Path, Path]] = []
+        self._undo_stack: list[Step] = []   # kept for this run only
+        self._renames: list[tuple[Path, Path]] = []
+        # Deleted by the user, still on disk until flush(); value: permanently?
+        self.pending: dict[Path, bool] = {}
 
     @property
     def known_categories(self) -> set[str]:
@@ -35,6 +63,7 @@ class FileManager:
 
     # ── category / caption ───────────────────────────────────────────────────
 
+    @_one_step
     def assign_category(
         self,
         path: Path,
@@ -78,6 +107,7 @@ class FileManager:
 
         return new_path, fixed_mistakes
 
+    @_one_step
     def set_caption(self, path: Path, caption: Optional[str]) -> tuple[Path, list[Path]]:
         """Change the caption without touching categories.
 
@@ -99,6 +129,7 @@ class FileManager:
         base, _, _ = parse_filename(path.stem, self.known_categories)
         return self._rename_stem(path, base)
 
+    @_one_step
     def rename_base(self, path: Path, new_base: str) -> tuple[Path, list[Path]]:
         """Change the base name, preserving category and caption.
 
@@ -139,46 +170,71 @@ class FileManager:
         """Permanently delete *path* with no recovery."""
         path.unlink(missing_ok=True)
 
-    def delete_video_companions(self, video_path: Path, permanent: bool = False) -> list[Path]:
-        """Delete all companion images for a video, atomically with the video deletion.
+    def video_companions(self, video_path: Path) -> list[Path]:
+        """Images that must be deleted together with the video.
 
-        Handles both:
-        - The correct companion thumbnail (``foo.mp4.jpg``) — not in the index.
-        - A mistakenly named thumbnail (``foo.jpg``, same stem) — may be in the index.
-
-        Returns the paths of all deleted companions so callers can evict them
-        from the cache and index (``index.delete`` is a safe no-op for paths not
-        in the index, so callers can pass both types unconditionally).
+        The companion thumbnail (``foo.mp4.jpg``, not in the index) and a
+        mistakenly named one (``foo.jpg``, may be in the index).
         """
-        deleted: list[Path] = []
-        candidates = [
-            self._find_companion_thumbnail(video_path),
-            self._find_mistaken_thumbnail(video_path),
-        ]
-        for comp in candidates:
-            if comp is None:
-                continue
+        found = (self._find_companion_thumbnail(video_path),
+                 self._find_mistaken_thumbnail(video_path))
+        return [p for p in found if p is not None]
+
+    # ── deferred deletion ────────────────────────────────────────────────────
+
+    def delete_later(self, paths: list[Path], permanent: bool, view: tuple = ()) -> None:
+        """Mark *paths* for deletion by flush(); undo() takes it back."""
+        for path in paths:
+            self.pending[path] = permanent
+        self._push(Step("delete", list(paths), view=view))
+
+    def flush(self) -> list[str]:
+        """Delete everything pending.  Returns messages for what failed.
+
+        Undo is not possible afterwards.  Failed files stay pending.
+        """
+        errors = []
+        for path, permanent in list(self.pending.items()):
             try:
-                if permanent:
-                    self.delete_permanent(comp)
-                else:
-                    self.delete(comp)
-                deleted.append(comp)
-            except Exception:
-                pass  # best-effort; log errors via caller if needed
-        return deleted
+                if path.exists():
+                    if permanent:
+                        self.delete_permanent(path)
+                    else:
+                        self.delete(path)
+                del self.pending[path]
+            except Exception as exc:
+                errors.append(f"{path}: {exc}")
+        self._undo_stack.clear()
+        return errors
 
     # ── undo ─────────────────────────────────────────────────────────────────
 
-    def undo(self) -> Optional[tuple[Path, Path]]:
-        """Undo the last rename. Returns (old_path, restored_path) or None."""
+    def record_rotation(self, path: Path, clockwise: bool) -> None:
+        self._push(Step("rotate", [path], clockwise=clockwise))
+
+    def undo(self) -> Optional[Step]:
+        """Take back the last action and return it, or None if there is none.
+
+        Renames are reverted here; the caller rotates back.  Raises OSError if
+        a file can no longer be renamed back.
+        """
         if not self._undo_stack:
             return None
-        old_path, new_path = self._undo_stack.pop()
-        if new_path.exists():
-            new_path.rename(old_path)
-            return new_path, old_path
-        return None
+        step = self._undo_stack.pop()
+        if step.kind == "rename":
+            for old, new in reversed(step.items):
+                if old.exists() or not new.exists():
+                    raise OSError(f"cannot rename {new.name} back to {old.name}")
+                new.rename(old)
+        elif step.kind == "delete":
+            for path in step.items:
+                self.pending.pop(path, None)
+        return step
+
+    def _push(self, step: Step) -> None:
+        self._undo_stack.append(step)
+        if len(self._undo_stack) > self.UNDO_LIMIT:
+            self._undo_stack.pop(0)     # a dropped delete stays pending
 
     # ── video companion helpers ───────────────────────────────────────────────
 
@@ -221,9 +277,7 @@ class FileManager:
         proper_thumb = current.with_name(current.name + mistake.suffix)
         if not proper_thumb.exists():
             mistake.rename(proper_thumb)
-            self._undo_stack.append((mistake, proper_thumb))
-            if len(self._undo_stack) > self.UNDO_LIMIT:
-                self._undo_stack.pop(0)
+            self._renames.append((mistake, proper_thumb))
 
         return current, [mistake]
 
@@ -255,9 +309,7 @@ class FileManager:
         if new_companion == companion or new_companion.exists():
             return
         companion.rename(new_companion)
-        self._undo_stack.append((companion, new_companion))
-        if len(self._undo_stack) > self.UNDO_LIMIT:
-            self._undo_stack.pop(0)
+        self._renames.append((companion, new_companion))
 
     # ── internals ────────────────────────────────────────────────────────────
 
@@ -269,9 +321,7 @@ class FileManager:
             # Avoid silently clobbering another file
             raise FileExistsError(f"Target already exists: {new_path}")
         path.rename(new_path)
-        self._undo_stack.append((path, new_path))
-        if len(self._undo_stack) > self.UNDO_LIMIT:
-            self._undo_stack.pop(0)
+        self._renames.append((path, new_path))
         return new_path
 
 

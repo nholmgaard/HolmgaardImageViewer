@@ -554,14 +554,14 @@ CATEGORIES  (keys defined in settings)
   C                 Edit caption  (works without a category; stored as "-")
 
 DELETION
-  Delete            Move current image to trash
-  Shift+Delete      Permanently delete
+  Delete            Move current image to trash (done on exit)
+  Shift+Delete      Permanently delete (done on exit)
 
 EDITING
   F2                Rename file (timestamp prepended if missing)
   Ctrl+C            Copy image to clipboard; copy filenames if grid marks active
   Ctrl+Shift+C      Copy all filtered images to a subdir of the image root
-  Ctrl+Z            Undo last rename
+  Ctrl+Z            Undo delete, rename, category, caption or rotation
   Ctrl+←  Ctrl+→   Rotate JPEG 90° counter-clockwise / clockwise, saved at once
                     (lossless: only the EXIF orientation changes)
   Ctrl+G            Go to date…

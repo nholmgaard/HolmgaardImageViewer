@@ -134,6 +134,8 @@ class ViewerWindow(QMainWindow):
     def _initial_setup(self) -> None:
         # Read first: showing the first image saves the current (single) view.
         zoom, offset = self.settings.grid_zoom, self.settings.grid_offset
+        if not self._read_only:
+            self._finish_old_deletes()
         root = self.settings.image_root
         if not root or not Path(root).is_dir():
             dlg = SetupDialog(self)
@@ -152,6 +154,25 @@ class ViewerWindow(QMainWindow):
         # Scripted performance runs (read-only) always start in single view.
         if not self._read_only:
             self._restore_grid(zoom, offset)
+
+    def _finish_old_deletes(self) -> None:
+        """Delete what was left behind if the last run did not exit cleanly."""
+        for name in self.settings.pending_deletes:
+            self.file_mgr.pending[Path(name)] = False   # to trash, to be safe
+        if self.file_mgr.pending:
+            self._flush_deletes()
+
+    def _flush_deletes(self) -> None:
+        count = len(self.file_mgr.pending)
+        errors = self.file_mgr.flush()
+        for message in errors:
+            action_log.log("DELETE_FAILED", message)
+        action_log.log("DELETE_FLUSH", f"{count - len(errors)} of {count} files")
+        self._save_pending()
+
+    def _save_pending(self) -> None:
+        self.settings.pending_deletes = [str(p) for p in self.file_mgr.pending]
+        self.settings.save()
 
     def _restore_grid(self, level: int, offset: int) -> None:
         """Return to the grid size and scroll position of the last run."""
@@ -510,7 +531,7 @@ class ViewerWindow(QMainWindow):
 
         for old_mistake in fixed_mistakes:
             self.cache.invalidate(old_mistake)
-            self.index.delete(old_mistake)
+            self.index.hide([old_mistake])
             action_log.log("FIX_THUMBNAIL", f"{old_mistake.name} → companion of {new_path.name}")
 
         self._show_after_edit(new_path)
@@ -536,31 +557,32 @@ class ViewerWindow(QMainWindow):
             action_log.log("CAPTION", f"{path.name} → {new_path.name}")
         for old_mistake in fixed_mistakes:
             self.cache.invalidate(old_mistake)
-            self.index.delete(old_mistake)
+            self.index.hide([old_mistake])
             action_log.log("FIX_THUMBNAIL", f"{old_mistake.name} → companion of {new_path.name}")
         self._show_after_edit(new_path)
 
     # ── deletion ─────────────────────────────────────────────────────────────
 
+    def _delete(self, paths: list[Path], permanent: bool) -> None:
+        """Hide *paths* now; the files are deleted on exit (Ctrl+Z until then)."""
+        view = (self.index[self._pos], self._grid_offset)
+        gone: list[Path] = []
+        for path in paths:
+            gone.append(path)
+            if is_video(path):
+                gone += self.file_mgr.video_companions(path)
+        gone = list(dict.fromkeys(gone))
+        self.file_mgr.delete_later(gone, permanent, view)
+        self._save_pending()
+        for path in gone:
+            self.cache.invalidate(path)
+        self.index.hide(gone)
+
     def _delete_current(self, permanent: bool = False) -> None:
         if not self.index.display:
             return
         path = self.index[self._pos]
-        try:
-            if permanent:
-                self.file_mgr.delete_permanent(path)
-            else:
-                self.file_mgr.delete(path)
-        except Exception as exc:
-            QMessageBox.warning(self, "Delete failed", str(exc))
-            return
-        self.cache.invalidate(path)
-        self.index.delete(path)
-        # For videos, atomically delete companion thumbnails
-        if is_video(path):
-            for comp in self.file_mgr.delete_video_companions(path, permanent=permanent):
-                self.cache.invalidate(comp)
-                self.index.delete(comp)   # no-op if correct companion (not in index)
+        self._delete([path], permanent)
         self._pos = min(self._pos, max(0, len(self.index) - 1))
         self._show_current()
         action_log.log("DELETE", f"{'permanent' if permanent else 'trash'}  {path.name}")
@@ -583,21 +605,7 @@ class ViewerWindow(QMainWindow):
             and self.index[self._grid_offset + s] not in marked_set
         ]
 
-        for p in paths:
-            try:
-                if permanent:
-                    self.file_mgr.delete_permanent(p)
-                else:
-                    self.file_mgr.delete(p)
-                self.cache.invalidate(p)
-                self.index.delete(p)
-                if is_video(p):
-                    for comp in self.file_mgr.delete_video_companions(p, permanent=permanent):
-                        self.cache.invalidate(comp)
-                        self.index.delete(comp)
-            except Exception:
-                pass
-
+        self._delete(paths, permanent)
         self._grid.clear_marks()
 
         # Centre grid on the first surviving image, or fall back gracefully.
@@ -654,7 +662,7 @@ class ViewerWindow(QMainWindow):
         action_log.log("RENAME", f"{path.name} → {new_path.name}")
         for old_mistake in fixed_mistakes:
             self.cache.invalidate(old_mistake)
-            self.index.delete(old_mistake)
+            self.index.hide([old_mistake])
             action_log.log("FIX_THUMBNAIL", f"{old_mistake.name} → companion of {new_path.name}")
 
     # ── filter ────────────────────────────────────────────────────────────────
@@ -784,13 +792,39 @@ class ViewerWindow(QMainWindow):
     # ── undo ─────────────────────────────────────────────────────────────────
 
     def _undo(self) -> None:
-        result = self.file_mgr.undo()
-        if result is None:
-            self._status_flash("Nothing to undo")
+        try:
+            step = self.file_mgr.undo()
+            if step is None:
+                self._status_flash("Nothing to undo")
+                return
+            if step.kind == "rotate":
+                jpeg_rotate.rotate(step.items[0], not step.clockwise)
+        except (OSError, jpeg_rotate.RotateError) as exc:
+            self._status_flash(f"Undo failed: {exc}")
+            action_log.log("UNDO_FAILED", str(exc))
             return
-        old_path, restored_path = result
-        self._renamed(old_path, restored_path)
+
+        offset = None
+        if step.kind == "rename":
+            for old, new in reversed(step.items):
+                self._renamed(new, old)
+                self.index.unhide([old])    # a thumbnail that was merged into a video
+            target = step.items[0][0]
+        elif step.kind == "delete":
+            self.index.unhide(step.items)
+            self._save_pending()
+            target, offset = step.view
+        else:
+            target = step.items[0]
+            self.cache.invalidate(target)
+            self.cache.get_thumb_sync(target)
+
+        if self.index.display:
+            self._pos = self.index.find_nearest(target)
+            if offset is not None:
+                self._grid_offset = offset
         self._show_current()
+        action_log.log("UNDO", f"{step.kind}  {target.name}")
 
     # ── rotation ─────────────────────────────────────────────────────────────
 
@@ -808,6 +842,7 @@ class ViewerWindow(QMainWindow):
             self._status_flash(str(exc))
             action_log.log("ROTATE_FAILED", f"{path.name}: {exc}")
             return
+        self.file_mgr.record_rotation(path, clockwise)
         self.cache.invalidate(path)
         self.cache.get_thumb_sync(path)     # redraw at once, no blank cell
         self._show_current()
@@ -1261,7 +1296,10 @@ class ViewerWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         self._save_position()
+        self._video_player.stop()       # let go of the file before deleting
         self.cache.shutdown()
+        if self.file_mgr.pending:
+            self._flush_deletes()
         event.accept()
 
     # ── helpers ───────────────────────────────────────────────────────────────

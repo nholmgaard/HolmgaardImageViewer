@@ -62,6 +62,8 @@ class ImageIndex:
         self._dir_starts_cache: Optional[list[int]] = None
         # Top-level directory (immediate subdir of a scan root) of each file
         self._top_dir: dict[Path, Path] = {}
+        # Deleted but not yet removed from disk (see FileManager); survives rescans
+        self._hidden: set[Path] = set()
         # Private exclusion — applied at scan time, never visible in totals
         self._private_func: Optional[Callable[[Path], bool]] = None
         # When True, show ONLY images matched by _private_func instead of hiding them
@@ -243,10 +245,9 @@ class ImageIndex:
     @property
     def display(self) -> list[Path]:
         if self._display_cache is None:
-            if self._filter_func is None:
-                self._display_cache = self._all
-            else:
-                self._display_cache = [p for p in self._all if self._filter_func(p)]
+            keep = self._filter_func
+            self._display_cache = [p for p in self._all
+                                   if p not in self._hidden and (keep is None or keep(p))]
         return self._display_cache
 
     @property
@@ -289,7 +290,7 @@ class ImageIndex:
     @property
     def total_count(self) -> int:
         """Total number of images, ignoring any active filter."""
-        return len(self._all)
+        return sum(p not in self._hidden for p in self._all)
 
     def dir_categories(self, path: Path) -> set[str]:
         """Return category letters derived from ancestor directory names for *path*."""
@@ -390,7 +391,8 @@ class ImageIndex:
         as duplicates.
         """
         key = _normalise_stem(path.stem, self._known_categories, self._verbatim_stems)
-        same_stem = [p for p in self._stem_index.get(key, []) if p != path]
+        same_stem = [p for p in self._stem_index.get(key, [])
+                     if p != path and p not in self._hidden]
         if not same_stem:
             return []
         my_size = _safe_size(path)
@@ -414,6 +416,8 @@ class ImageIndex:
             # Sub-group by file size: different sizes → independent images
             size_groups: dict[int, list[Path]] = {}
             for p in group:
+                if p in self._hidden:
+                    continue
                 size_groups.setdefault(_safe_size(p), []).append(p)
             for grp in size_groups.values():
                 best = min(grp, key=lambda p: (len(self.rel(p)), -len(p.stem)))
@@ -449,27 +453,14 @@ class ImageIndex:
         if old_path in self._path_dir_cats:
             self._path_dir_cats[new_path] = self._path_dir_cats.pop(old_path)
 
-    def delete(self, path: Path) -> None:
-        """Remove a path from the index after deletion."""
-        try:
-            idx = self._all.index(path)
-        except ValueError:
-            return
-        del self._all[idx]
-        del self._dates[idx]
-        self._top_dir.pop(path, None)
+    def hide(self, paths: list[Path]) -> None:
+        """Leave *paths* out of the display list and all counts."""
+        self._hidden.update(paths)
         self._invalidate_display()
-        # Keep stem index in sync
-        key = _normalise_stem(path.stem, self._known_categories, self._verbatim_stems)
-        bucket = self._stem_index.get(key)
-        if bucket is not None:
-            try:
-                bucket.remove(path)
-            except ValueError:
-                pass
-            if not bucket:
-                del self._stem_index[key]
-        self._path_dir_cats.pop(path, None)
+
+    def unhide(self, paths: list[Path]) -> None:
+        self._hidden.difference_update(paths)
+        self._invalidate_display()
 
 
 # ── filename parsing & normalisation ─────────────────────────────────────────

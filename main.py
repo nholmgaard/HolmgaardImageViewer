@@ -102,7 +102,7 @@ def _parse_args() -> argparse.Namespace:
             "  Ctrl+Shift+C                copy all filtered images to subdirectory\n"
             "  F / Ctrl+F / F3             filter by category or pattern\n"
             "  Ctrl+G                      go to date\n"
-            "  Ctrl+Z                      undo last rename\n"
+            "  Ctrl+Z                      undo (delete, rename, category, rotation)\n"
             "  Ctrl+Left / Ctrl+Right      rotate JPEG counter-clockwise / clockwise\n"
             "  Ctrl+E                      edit category definitions\n"
             "  X                           EXIF overlay (GPS map + camera metadata)\n"

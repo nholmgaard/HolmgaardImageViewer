@@ -11,7 +11,7 @@ year-named directories (`2024/`, `2025/`, …).
 - **2×2 grid view** for comparing and culling duplicate shots
 - **Date navigation** (`Ctrl+G`) — jump to any date instantly
 - **Filtering** by category or filename pattern (`F`)
-- **Undo** last rename (`Ctrl+Z`)
+- **Undo** deletes, renames, categories, captions and rotations (`Ctrl+Z`) until you quit; deleted files are removed from disk on exit
 - **Persists** position and filter across sessions
 
 ## File naming convention
@@ -41,7 +41,7 @@ Examples:
 | `C` | Edit caption (category must be set) |
 | `Delete` | Move current image to trash |
 | `Shift+Delete` | Permanently delete |
-| `Ctrl+Z` | Undo last rename |
+| `Ctrl+Z` | Undo (delete, rename, category, caption, rotation) |
 | `Ctrl+←` / `Ctrl+→` | Rotate JPEG counter-clockwise / clockwise, saved at once (also in grid view) |
 | `Ctrl+G` | Go to date… |
 | `F` / `Ctrl+F` / `F3` | Filter dialog |

@@ -70,12 +70,16 @@ Examples:
 
 ### Rotation (Ctrl+← / Ctrl+→)
 - Rotates the current (grid: selected) JPEG 90° counter-clockwise / clockwise and saves immediately.
-- Lossless: only the EXIF `Orientation` tag changes (`src/jpeg_rotate.py`); the compressed image data is never touched, and rotating back restores the file byte for byte. The viewer honours the tag via `QImageReader.setAutoTransform(True)`.
+- Lossless: only the EXIF `Orientation` tag changes (`src/jpeg_rotate.py`); the compressed image data is never touched, and rotating back restores a file that had the tag byte for byte (one without keeps an added tag saying "normal"). The viewer honours the tag via `QImageReader.setAutoTransform(True)`.
 - JPEG only; other formats show a message. Files with a maker note but no orientation tag are refused rather than risk corrupting the maker note.
-- Not part of Ctrl+Z; rotate the other way to undo.
 
 ### Deletion
-- `Delete` moves to `_deleted/` subfolder (trash). `Shift+Delete` removes permanently.
+- `Delete` moves to the system trash (`_deleted/` subfolder without `send2trash`). `Shift+Delete` removes permanently.
+- Deletion is deferred: the image is hidden at once and the file is deleted on exit. The list is kept in `settings.json` (`pending_deletes`); if the program did not exit cleanly, those files are trashed at the next start.
+
+### Undo (Ctrl+Z)
+- Takes back deletes, renames, category and caption changes and rotations, one user action at a time. The buffer is lost on exit.
+- Copies made with `Ctrl+Shift+C` and category definitions are not undone.
 - In grid view, mark cells with `Space`, then delete all marked at once; with nothing marked, `Delete` removes the selected cell.
 
 ### Filtering
@@ -136,6 +140,7 @@ Examples:
   "show_overlay": true,
   "grid_zoom": 0,
   "grid_offset": 0,
+  "pending_deletes": [],
   "filter_categories": [],
   "filter_pattern": null,
   "filter_exclude_categories": [],
@@ -163,7 +168,7 @@ Examples:
 | `Ctrl+Shift+C` | Copy all filtered images to subdirectory |
 | `F` / `Ctrl+F` / `F3` | Filter by category or pattern (the dialog has an Edit categories button) |
 | `Ctrl+G` | Go to date |
-| `Ctrl+Z` | Undo last rename |
+| `Ctrl+Z` | Undo (delete, rename, category, caption, rotation) |
 | `Ctrl+←` / `Ctrl+→` | Rotate JPEG counter-clockwise / clockwise (lossless, saved at once) |
 | `Ctrl+E` | Edit category definitions |
 | `Escape` | Quit (grid: back to single view) |
