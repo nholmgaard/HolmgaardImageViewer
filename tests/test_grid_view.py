@@ -73,7 +73,7 @@ class FilteredAssignTests(unittest.TestCase):
         self.assertEqual(self._day(), "03")
 
     def test_image_that_stays_visible_still_advances(self):
-        self.w._clear_filter()
+        self.w.index.clear_filter()
         self.w._assign_category("R")
         self.assertEqual(self._day(), "02")
 

@@ -111,9 +111,6 @@ class ViewerWindow(QMainWindow):
         # stack's content rather than being hidden under it.
         self._exif_overlay = ExifOverlay(self._stack)
 
-        # The filter just cleared by Escape, until another key is pressed.
-        self._cleared_filter: Optional[tuple] = None
-
         # Auto-save position every 30 s so progress survives a crash
         self._autosave = QTimer(self)
         self._autosave.setInterval(30_000)
@@ -757,24 +754,6 @@ class ViewerWindow(QMainWindow):
                        f"excl_cats={exclude_cats!r} excl_pat={exclude_pat!r} "
                        f"results={len(self.index)}")
 
-    def _clear_filter(self) -> None:
-        if not self.index.is_filtered:
-            return
-        current_path = self.index[self._pos] if self.index.display else None
-        self.index.clear_filter()
-        self._set_saved_filter([], None, None, [])
-        if current_path:
-            self._pos = self.index.find_path(current_path)
-        self._show_current()
-
-    def _set_saved_filter(self, cats: list, pat: Optional[str],
-                          exclude_pat: Optional[str], exclude_cats: list) -> None:
-        self.settings.filter_categories         = cats
-        self.settings.filter_pattern            = pat
-        self.settings.filter_exclude_pattern    = exclude_pat
-        self.settings.filter_exclude_categories = exclude_cats
-        self.settings.save()
-
     # ── date navigation ───────────────────────────────────────────────────────
 
     def _go_to_date(self) -> None:
@@ -956,8 +935,6 @@ class ViewerWindow(QMainWindow):
         ctrl = mods == Qt.KeyboardModifier.ControlModifier
 
         in_grid  = self._stack.currentIndex() == _GRID
-        if key != Qt.Key.Key_Escape:
-            self._cleared_filter = None
 
         self.render_log.key_press(
             _key_name(event), event.isAutoRepeat(), event.timestamp(),
@@ -1070,18 +1047,7 @@ class ViewerWindow(QMainWindow):
                 self._jump_end(nav.end(self._view(), len(self.index)))
                 return
             if key == Qt.Key.Key_Escape:
-                if self.index.is_filtered:
-                    cleared = (self.settings.filter_categories,
-                               self.settings.filter_pattern,
-                               self.settings.filter_exclude_pattern,
-                               self.settings.filter_exclude_categories)
-                    self._clear_filter()
-                    self._cleared_filter = cleared
-                else:
-                    # Escape, Escape quits: the filter is back on next start.
-                    if self._cleared_filter:
-                        self._set_saved_filter(*self._cleared_filter)
-                    self.close()
+                self.close()
                 return
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 if self.index.display and is_video(self.index[self._pos]):

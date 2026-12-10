@@ -106,7 +106,7 @@ def _parse_args() -> argparse.Namespace:
             "  Ctrl+Left / Ctrl+Right      rotate JPEG counter-clockwise / clockwise\n"
             "  Ctrl+E                      edit category definitions\n"
             "  X                           EXIF overlay (GPS map + camera metadata)\n"
-            "  Escape                      clear filter, or quit\n"
+            "  Escape                      quit\n"
             "  ?                           full help\n"
         ),
     )

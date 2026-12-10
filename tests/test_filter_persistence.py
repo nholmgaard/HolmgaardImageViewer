@@ -1,4 +1,4 @@
-"""The filter survives a restart, also when quitting with Escape, Escape."""
+"""The filter survives a restart, also when quitting with Escape."""
 
 import json
 import os
@@ -50,12 +50,8 @@ class FilterPersistenceTests(unittest.TestCase):
     def test_closing_keeps_the_filter(self):
         self.assertEqual(self._run(), ["R"])
 
-    def test_escape_escape_keeps_the_filter(self):
-        self.assertEqual(self._run(Qt.Key.Key_Escape, Qt.Key.Key_Escape), ["R"])
-
-    def test_escape_then_browsing_leaves_it_cleared(self):
-        self.assertEqual(self._run(Qt.Key.Key_Escape, Qt.Key.Key_Right,
-                                   Qt.Key.Key_Escape), [])
+    def test_escape_quits_and_keeps_the_filter(self):
+        self.assertEqual(self._run(Qt.Key.Key_Escape), ["R"])
 
 
 if __name__ == "__main__":

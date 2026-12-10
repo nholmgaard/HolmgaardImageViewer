@@ -81,8 +81,7 @@ Examples:
 ### Filtering
 - Filter by category (any image containing that category letter) or by filename substring.
 - The active filter is shown in the overlay/status bar: `167 / 2311  (filtered: 167 of 2311 on R Rostgaardsvej)`.
-- `Escape` clears the filter; a second `Escape` quits.
-- The filter persists across runs. Quitting with the two `Escape` presses in a row keeps it; if any other key is pressed after clearing, it stays cleared.
+- The filter persists across runs. It is only changed or cleared in the filter dialog; `Escape` quits and keeps it.
 
 ### Copy filtered images (Ctrl+Shift+C)
 - Copies all currently displayed (filtered) images to `<image_root>/<key> <name>/` (or pattern name).
@@ -164,7 +163,7 @@ Examples:
 | `Ctrl+Z` | Undo last rename |
 | `Ctrl+←` / `Ctrl+→` | Rotate JPEG counter-clockwise / clockwise (lossless, saved at once) |
 | `Ctrl+E` | Edit category definitions |
-| `Escape` | Clear filter or quit |
+| `Escape` | Quit (grid: back to single view) |
 | `?` | Help |
 
 ## Development

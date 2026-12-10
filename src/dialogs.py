@@ -588,7 +588,7 @@ SETTINGS
   Ctrl+E            Edit category definitions
 
 EXIT
-  Escape            Clear filter (if active), or quit
+  Escape            Quit
 """
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:

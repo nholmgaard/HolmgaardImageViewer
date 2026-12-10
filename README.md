@@ -46,7 +46,7 @@ Examples:
 | `Ctrl+G` | Go to date… |
 | `F` / `Ctrl+F` / `F3` | Filter dialog |
 | `I` | Toggle info overlay |
-| `Escape` | Clear active filter |
+| `Escape` | Quit (the filter is kept) |
 | `Ctrl+O` | Change image root directory |
 | `Ctrl+E` | Edit category definitions |
 | `Ctrl+Q` | Quit |
