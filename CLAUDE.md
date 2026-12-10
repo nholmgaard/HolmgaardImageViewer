@@ -82,6 +82,7 @@ Examples:
 - Filter by category (any image containing that category letter) or by filename substring.
 - The active filter is shown in the overlay/status bar: `167 / 2311  (filtered: 167 of 2311 on R Rostgaardsvej)`.
 - `Escape` clears the filter; a second `Escape` quits.
+- The filter persists across runs. Quitting with the two `Escape` presses in a row keeps it; if any other key is pressed after clearing, it stays cleared.
 
 ### Copy filtered images (Ctrl+Shift+C)
 - Copies all currently displayed (filtered) images to `<image_root>/<key> <name>/` (or pattern name).

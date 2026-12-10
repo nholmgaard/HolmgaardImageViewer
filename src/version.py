@@ -1,3 +1,3 @@
 """Commit height, written by .githooks/pre-commit. Do not edit."""
 
-VERSION = 87
+VERSION = 88
