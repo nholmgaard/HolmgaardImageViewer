@@ -58,7 +58,6 @@ Examples:
 |-----|--------|
 | Arrow keys | Move selection |
 | `Space` | Toggle mark for deletion |
-| `K` | Keep selected — mark all others |
 | `Delete` | Trash all marked, or the selected image if none are marked |
 | `Shift+Delete` | Same, but permanently |
 | `Enter` | Open selected image in single view |

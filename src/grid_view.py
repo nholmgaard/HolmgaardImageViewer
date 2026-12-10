@@ -128,10 +128,6 @@ class GridView(QWidget):
             self._marked ^= {path}
             self.update()
 
-    def mark_all_except(self, keep: int) -> None:
-        self._marked = {p for i, p in enumerate(self._paths) if p and i != keep}
-        self.update()
-
     def clear_marks(self) -> None:
         self._marked.clear()
         self.update()

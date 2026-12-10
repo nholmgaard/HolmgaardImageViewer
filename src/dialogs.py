@@ -17,12 +17,22 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QRadioButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
+
+# Letters that are shortcuts without Ctrl.  A category on one of these can only be
+# set with Shift.  Add any new single-letter shortcut here.
+RESERVED_LETTERS = {
+    "C": "edit caption",
+    "F": "filter",
+    "I": "info overlay",
+    "X": "EXIF overlay",
+}
 
 _DARK = "background:#1e1e1e;color:#e0e0e0;"
 _BTN = "QPushButton{background:#333;color:#e0e0e0;border:1px solid #555;padding:4px 12px;}" \
@@ -371,7 +381,7 @@ class CategoriesDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.accepted.connect(self.accept)
+        buttons.accepted.connect(self._check_and_accept)
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
@@ -412,6 +422,31 @@ class CategoriesDialog(QDialog):
 
         if not key:
             key_edit.setFocus()
+
+    def _check_and_accept(self) -> None:
+        """Accept, unless a letter is unusable or already taken."""
+        keys = [k.text().strip().upper() for k, n in self._rows
+                if k.text().strip() and n.text().strip()]
+        invalid = sorted({k for k in keys if not "A" <= k <= "Z"})
+        repeated = sorted({k for k in keys if keys.count(k) > 1})
+        if invalid or repeated:
+            lines = [f"{k}: only the letters A–Z can be used" for k in invalid]
+            lines += [f"{k}: used by more than one category" for k in repeated]
+            QMessageBox.warning(self, "Category letters", "\n".join(lines))
+            return
+        reserved = [f"{k} is already used for: {RESERVED_LETTERS[k]}"
+                    for k in keys if k in RESERVED_LETTERS]
+        if reserved:
+            answer = QMessageBox.warning(
+                self, "Letter already in use",
+                "\n".join(reserved)
+                + "\n\nSuch a category can only be set with Shift+letter."
+                + "\nUse it anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.accept()
 
     @property
     def categories(self) -> dict[str, str]:
@@ -508,7 +543,6 @@ EDITING
 GRID VIEW  (2×2 / 3×3 / 4×4 / 5×5)
   Arrow keys        Move selection (scrolls at edges)
   Space             Toggle mark for deletion
-  K                 Keep selected — mark all others for deletion
   Delete            Trash marked, or the selected one
   Shift+Delete      Same, but permanently
   Enter             Open selected image in single view

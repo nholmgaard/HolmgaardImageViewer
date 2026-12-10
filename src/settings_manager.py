@@ -42,7 +42,9 @@ class SettingsManager:
             try:
                 with SETTINGS_PATH.open("r", encoding="utf-8") as fh:
                     stored = json.load(fh)
-                _deep_merge(self._data, stored)
+                # Whole values replace the defaults: merging the category dict
+                # would bring back categories the user has deleted.
+                self._data.update(stored)
             except (json.JSONDecodeError, OSError):
                 pass  # silently use defaults
 
@@ -166,10 +168,3 @@ class SettingsManager:
 def _deep_copy(d: dict) -> dict:
     return json.loads(json.dumps(d))
 
-
-def _deep_merge(base: dict, override: dict) -> None:
-    for key, value in override.items():
-        if key in base and isinstance(base[key], dict) and isinstance(value, dict):
-            _deep_merge(base[key], value)
-        else:
-            base[key] = value

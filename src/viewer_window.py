@@ -820,11 +820,25 @@ class ViewerWindow(QMainWindow):
         if not dlg.exec():
             return
         new_cats = dlg.categories
-        if new_cats:
-            self.settings.categories = new_cats
-            self.file_mgr.update_categories(new_cats)
-            self.settings.save()
-            self._update_overlay()
+        if not new_cats:
+            return
+        removed = set(self.settings.categories) - set(new_cats)
+        letters_changed = set(self.settings.categories) != set(new_cats)
+        self.settings.categories = new_cats
+        self.file_mgr.update_categories(new_cats)
+        if removed:     # a filter on a deleted category would hide everything
+            self.settings.filter_categories = [
+                c for c in self.settings.filter_categories if c not in removed]
+            self.settings.filter_exclude_categories = [
+                c for c in self.settings.filter_exclude_categories if c not in removed]
+        self.settings.save()
+        if letters_changed and self.settings.image_root:
+            # Categories from folder names are found while scanning.
+            if self.index.display:
+                self.settings.last_image_path = str(self.index[self._pos])
+            self.index.clear_filter()
+            self._scan_and_restore(Path(self.settings.image_root))
+        self._update_overlay()
 
     def _choose_root(self) -> None:
         dlg = SetupDialog(self)
@@ -996,9 +1010,6 @@ class ViewerWindow(QMainWindow):
                     return
                 if key == Qt.Key.Key_Delete:
                     self._delete_grid_marked(permanent=False)
-                    return
-                if key == Qt.Key.Key_K:
-                    self._grid.mark_all_except(self._grid.selected)
                     return
                 if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                     self._set_zoom(0)

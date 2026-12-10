@@ -62,6 +62,7 @@ Examples:
 - `Shift+category` toggles the category and opens a caption dialog.
 - `C` opens the caption dialog without touching categories.
 - Categories are editable at runtime via `Ctrl+E`; new ones can be added with the `+` button.
+- The dialog warns about letters that are already shortcuts (`C`, `F`, `I`, `X`) and refuses duplicates and non-letters. A new single-letter shortcut must be added to `RESERVED_LETTERS` in `src/dialogs.py`.
 
 ### Rename (F2)
 - Edits the base portion of the filename; categories and caption are preserved.
@@ -75,7 +76,7 @@ Examples:
 
 ### Deletion
 - `Delete` moves to `_deleted/` subfolder (trash). `Shift+Delete` removes permanently.
-- In grid view, mark cells with `Space`, then delete all marked at once; with nothing marked, `Delete` removes the selected cell. `K` marks all except the selected cell.
+- In grid view, mark cells with `Space`, then delete all marked at once; with nothing marked, `Delete` removes the selected cell.
 
 ### Filtering
 - Filter by category (any image containing that category letter) or by filename substring.
