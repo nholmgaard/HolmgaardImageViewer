@@ -19,6 +19,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "T": "Temporary",
     },
     "show_overlay": True,
+    "grid_zoom": 0,
+    "grid_offset": 0,
     "filter_categories": [],
     "filter_pattern": None,
     "filter_exclude_pattern": None,
@@ -92,6 +94,24 @@ class SettingsManager:
     @categories.setter
     def categories(self, value: dict[str, str]) -> None:
         self._data["categories"] = value
+
+    @property
+    def grid_zoom(self) -> int:
+        """0 = single view, otherwise the grid zoom level."""
+        return int(self._data.get("grid_zoom", 0))
+
+    @grid_zoom.setter
+    def grid_zoom(self, value: int) -> None:
+        self._data["grid_zoom"] = value
+
+    @property
+    def grid_offset(self) -> int:
+        """Display index of the first grid cell."""
+        return int(self._data.get("grid_offset", 0))
+
+    @grid_offset.setter
+    def grid_offset(self, value: int) -> None:
+        self._data["grid_offset"] = value
 
     @property
     def show_overlay(self) -> bool:

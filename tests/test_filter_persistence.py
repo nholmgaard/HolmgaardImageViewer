@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -52,6 +53,34 @@ class FilterPersistenceTests(unittest.TestCase):
 
     def test_escape_quits_and_keeps_the_filter(self):
         self.assertEqual(self._run(Qt.Key.Key_Escape), ["R"])
+
+
+class ViewPersistenceTests(unittest.TestCase):
+    def test_restart_shows_the_same_image_grid_and_scroll_position(self):
+        from src.viewer_window import ViewerWindow
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lib" / "2024").mkdir(parents=True)
+            for i in range(10, 30):
+                Image.new("RGB", (60, 40)).save(root / "lib" / "2024" / f"202401{i}-100000.jpg")
+            action_log.LOG_PATH = root / "log"
+            path = root / "settings.json"
+            path.write_text(json.dumps({"image_root": str(root / "lib")}))
+            with mock.patch.object(settings_manager, "SETTINGS_PATH", path):
+                first = ViewerWindow(settings_manager.SettingsManager())
+                first.show()
+                for key in [Qt.Key.Key_Minus] + [Qt.Key.Key_Down] * 5 + [Qt.Key.Key_Up]:
+                    QTest.keyClick(first, key)
+                before = (first._pos, first._grid_offset, first._zoom_level)
+                first.close()
+                second = ViewerWindow(settings_manager.SettingsManager())
+                second.show()
+                after = (second._pos, second._grid_offset, second._zoom_level)
+                self.assertIs(second._stack.currentWidget(), second._grid)
+                second.close()
+            self.assertEqual(after, before)
+            self.assertEqual(before[2], 1)
+            self.assertNotEqual(before[1], 0)
 
 
 if __name__ == "__main__":

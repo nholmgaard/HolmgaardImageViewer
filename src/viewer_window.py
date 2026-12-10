@@ -132,6 +132,8 @@ class ViewerWindow(QMainWindow):
     # ── startup ───────────────────────────────────────────────────────────────
 
     def _initial_setup(self) -> None:
+        # Read first: showing the first image saves the current (single) view.
+        zoom, offset = self.settings.grid_zoom, self.settings.grid_offset
         root = self.settings.image_root
         if not root or not Path(root).is_dir():
             dlg = SetupDialog(self)
@@ -147,6 +149,19 @@ class ViewerWindow(QMainWindow):
                 return
 
         self._scan_and_restore(Path(root))
+        # Scripted performance runs (read-only) always start in single view.
+        if not self._read_only:
+            self._restore_grid(zoom, offset)
+
+    def _restore_grid(self, level: int, offset: int) -> None:
+        """Return to the grid size and scroll position of the last run."""
+        if not 0 < level <= len(ZOOM_LEVELS) or not self.index.display:
+            return
+        self._zoom_level = level
+        self._grid.set_grid_size(*ZOOM_LEVELS[level - 1])
+        # _refresh_grid moves this if the selection would be off the page.
+        self._grid_offset = max(0, min(offset, len(self.index) - 1))
+        self._enter_grid()
 
     def _scan_and_restore(self, root: Path) -> None:
         # Build effective roots: primary root + any image_sources, deduped
@@ -1235,6 +1250,8 @@ class ViewerWindow(QMainWindow):
     def _save_position(self) -> None:
         if self.index.display and 0 <= self._pos < len(self.index):
             self.settings.last_image_path = str(self.index[self._pos])
+            self.settings.grid_zoom = self._zoom_level
+            self.settings.grid_offset = self._grid_offset
         self.settings.save()
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]

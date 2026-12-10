@@ -81,6 +81,7 @@ Examples:
 ### Filtering
 - Filter by category (any image containing that category letter) or by filename substring.
 - The active filter is shown in the overlay/status bar: `167 / 2311  (filtered: 167 of 2311 on R Rostgaardsvej)`.
+- A restart shows what was on screen: selected image, grid size and scroll position (not delete marks).
 - The filter persists across runs. It is only changed or cleared in the filter dialog; `Escape` quits and keeps it.
 
 ### Copy filtered images (Ctrl+Shift+C)
@@ -133,6 +134,8 @@ Examples:
   "last_image_path": "/path/to/last/viewed.jpg",
   "categories": {"R": "Rostgaardsvej", "W": "Work", "H": "Hobby", "T": "Temporary"},
   "show_overlay": true,
+  "grid_zoom": 0,
+  "grid_offset": 0,
   "filter_categories": [],
   "filter_pattern": null,
   "filter_exclude_categories": [],
